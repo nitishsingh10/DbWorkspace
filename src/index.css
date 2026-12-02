@@ -1,0 +1,95 @@
+@import "tailwindcss";
+@import "dockview-react/dist/styles/dockview.css";
+@import "@xyflow/react/dist/style.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --tp-bg: #f4f5f7;
+  --tp-surface: #ffffff;
+  --tp-elevated: #eceef2;
+  --tp-border: #dfe2e8;
+  --tp-text: #181a1f;
+  --tp-muted: #6b7280;
+}
+
+.dark {
+  --tp-bg: #181a1f;
+  --tp-surface: #1e2127;
+  --tp-elevated: #242830;
+  --tp-border: #2e333d;
+  --tp-text: #e5e7eb;
+  --tp-muted: #9ca3af;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--tp-bg);
+  color: var(--tp-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+}
+
+/* TablePlus-inspired Dockview theme */
+.dockview-theme-workbench {
+  --dv-background-color: var(--tp-bg);
+  --dv-group-view-background-color: var(--tp-surface);
+  --dv-tabs-and-actions-container-background-color: var(--tp-elevated);
+  --dv-tabs-and-actions-container-height: 32px;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--tp-surface);
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--tp-surface);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-activegroup-visiblepanel-tab-color: var(--tp-text);
+  --dv-activegroup-hiddenpanel-tab-color: var(--tp-muted);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--tp-muted);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--tp-muted);
+  --dv-separator-border: var(--tp-border);
+  --dv-tab-divider-color: var(--tp-border);
+  --dv-drag-over-background-color: rgba(59, 130, 246, 0.14);
+  --dv-drag-over-border-color: #3b82f6;
+  --dv-paneview-header-border-color: var(--tp-border);
+}
+
+.dockview-theme-workbench .dv-tab {
+  border-right: 1px solid var(--tp-border);
+  font-size: 12px;
+  padding: 0 6px 0 10px;
+}
+
+.dockview-theme-workbench .dv-active-tab {
+  box-shadow: inset 0 2px 0 #3b82f6;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(156, 163, 175, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(156, 163, 175, 0.45);
+}
+
+.react-flow__attribution {
+  display: none;
+}
+
+.dark .react-flow__controls-button {
+  background-color: #242830;
+  border-color: #2e333d;
+  color: #e5e7eb;
+  fill: #e5e7eb;
+}
+.dark .react-flow__controls-button:hover {
+  background-color: #2e333d;
+}
