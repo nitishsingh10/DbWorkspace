@@ -285,7 +285,7 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
           <button
             onClick={() => handleRun('selection')}
             disabled={running || !activeConn}
-            className="px-2.5 py-1 rounded bg-blue-500 hover:bg-blue-400 text-white font-medium inline-flex items-center gap-1 disabled:opacity-50"
+            className="px-2.5 py-1 rounded-md tp-accent-btn font-medium inline-flex items-center gap-1 disabled:opacity-50"
             title="Run Current / Selected (⌘Enter)"
           >
             {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
@@ -374,11 +374,11 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
       </div>
 
       {/* Editor */}
-      <div className="h-[44%] min-h-[140px] border-b border-[var(--tp-border)] overflow-hidden">
+      <div className="h-[44%] min-h-[140px] border-b border-[var(--tp-border)] overflow-hidden tp-code-editor">
         <CodeMirror
           value={sqlText}
           height="100%"
-          className="h-full text-[13px]"
+          className="h-full"
           theme={theme === 'dark' ? oneDark : 'light'}
           extensions={[sqlExtension, shortcutExt]}
           onChange={(val) => setSqlText(val)}

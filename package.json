@@ -1,5 +1,5 @@
 {
-  "name": "omni-workbench",
+  "name": "dbworkspace",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -8,7 +8,9 @@
     "dev:engine": "node server/index.mjs",
     "dev:ui": "vite",
     "start": "node server/index.mjs --serve-dist",
+    "prepare:sidecar": "node scripts/prepare-sidecar.mjs",
     "build": "tsc --noEmit && vite build",
+    "build:desktop": "node scripts/prepare-sidecar.mjs && tsc --noEmit && vite build && pnpm exec tauri build --config '{\"bundle\":{\"createUpdaterArtifacts\":false}}'",
     "preview": "vite preview",
     "tauri": "tauri"
   },
@@ -24,6 +26,8 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-fs": "^2.8.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "@uiw/react-codemirror": "^4.25.13",
     "@xyflow/react": "^13.0.3",
     "dockview-react": "^8.11.0",

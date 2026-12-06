@@ -110,7 +110,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
     }
   }, [existingTable]);
 
-  if (!conn) return <div className="p-6 text-xs text-slate-400">Connection not found.</div>;
+  if (!conn) return <div className="p-6 text-xs text-[var(--tp-muted)]">Connection not found.</div>;
 
   const caps = getEngineCapabilities(conn.engine);
   const typeSuggestions = getCommonDataTypes(conn.engine);
@@ -224,18 +224,18 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
   };
 
   return (
-    <div className="h-full flex flex-col bg-white dark:bg-[#0f1623] text-slate-900 dark:text-slate-100">
+    <div className="h-full flex flex-col bg-[var(--tp-surface)] text-[var(--tp-text)]">
       {/* Header */}
-      <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111927] flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 py-2.5 border-b border-[var(--tp-border)] bg-[var(--tp-elevated)] flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="text-xs text-slate-400 font-mono">{draft.schema}.</div>
+          <div className="text-xs text-[var(--tp-muted)] font-mono">{draft.schema}.</div>
           <input
             value={draft.name}
             onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
-            className="px-2.5 py-1 text-sm font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+            className="px-2.5 py-1 text-sm font-semibold rounded-lg border border-[var(--tp-border)] bg-[var(--tp-bg)]"
             placeholder="table_name"
           />
-          <span className="text-[11px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-400">
+          <span className="text-[11px] px-2 py-0.5 rounded tp-accent-soft border">
             {isNew ? 'Creating New Table' : 'Alter Table Designer'}
           </span>
         </div>
@@ -244,14 +244,14 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
           {existingTable && (
             <button
               onClick={() => setDraft(structuredClone(existingTable))}
-              className="px-2.5 py-1.5 rounded-lg text-xs border border-slate-700 hover:bg-slate-800 inline-flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-lg text-xs border border-[var(--tp-border)] hover:bg-[var(--tp-surface)] inline-flex items-center gap-1"
             >
               <RotateCcw className="w-3.5 h-3.5" /> Reset
             </button>
           )}
           <button
             onClick={() => setReviewSql(generatedSql || '-- No structural changes detected')}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 inline-flex items-center gap-1.5"
+            className="px-3.5 py-1.5 rounded-lg text-xs font-medium tp-accent-btn inline-flex items-center gap-1.5"
           >
             <Check className="w-3.5 h-3.5" /> Apply Changes
           </button>
@@ -259,7 +259,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
       </div>
 
       {/* Sub-tabs */}
-      <div className="px-4 pt-2 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1 text-xs">
+      <div className="px-4 pt-2 border-b border-[var(--tp-border)] flex items-center gap-1 text-xs">
         {(
           [
             ['columns', `Columns (${draft.columns.length})`, null],
@@ -274,8 +274,8 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
             onClick={() => setSubTab(id)}
             className={`px-3 py-2 font-medium border-b-2 inline-flex items-center gap-1.5 transition ${
               subTab === id
-                ? 'border-sky-400 text-sky-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-[var(--tp-accent)] text-[var(--tp-accent)]'
+                : 'border-transparent text-[var(--tp-muted)] hover:text-[var(--tp-text)]'
             }`}
           >
             {Icon && <Icon className="w-3.5 h-3.5" />}
@@ -295,7 +295,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
         {subTab === 'columns' && (
           <div className="space-y-3">
             <div className="flex justify-between items-center">
-              <span className="text-xs text-slate-400">
+              <span className="text-xs text-[var(--tp-muted)]">
                 Define column names, types, primary keys, constraints, and defaults.
               </span>
               <button
@@ -312,9 +312,9 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
               ))}
             </datalist>
 
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+            <div className="border border-[var(--tp-border)] rounded-lg overflow-hidden">
               <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-100 dark:bg-slate-900 text-[11px] text-slate-400">
+                <thead className="bg-[var(--tp-elevated)] text-[11px] text-[var(--tp-muted)]">
                   <tr>
                     <th className="px-3 py-2">Column Name</th>
                     <th className="px-3 py-2">Data Type</th>
@@ -334,14 +334,14 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                     <th className="px-2 py-2 w-10"></th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200/50 dark:divide-slate-800">
+                <tbody className="divide-y divide-[var(--tp-border)]/70">
                   {draft.columns.map((col, idx) => (
-                    <tr key={idx} className="hover:bg-slate-800/30">
+                    <tr key={idx} className="hover:bg-[var(--tp-elevated)]/40">
                       <td className="px-2 py-1.5">
                         <input
                           value={col.name}
                           onChange={(e) => updateColumn(idx, { name: e.target.value })}
-                          className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
+                          className="w-full px-2 py-1 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                         />
                       </td>
                       <td className="px-2 py-1.5">
@@ -349,7 +349,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                           list={`types-${params.panelId}`}
                           value={col.dataType}
                           onChange={(e) => updateColumn(idx, { dataType: e.target.value })}
-                          className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
+                          className="w-full px-2 py-1 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                         />
                       </td>
                       <td className="px-2 py-1.5 text-center">
@@ -396,13 +396,13 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                             updateColumn(idx, { defaultValue: e.target.value || null })
                           }
                           placeholder="NULL"
-                          className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
+                          className="w-full px-2 py-1 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                         />
                       </td>
                       <td className="px-2 py-1.5 text-center">
                         <button
                           onClick={() => removeColumn(idx)}
-                          className="p-1 text-slate-400 hover:text-rose-400"
+                          className="p-1 text-[var(--tp-muted)] hover:text-rose-400"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -418,7 +418,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
         {subTab === 'indexes' && (
           <div className="space-y-3">
             <div className="flex justify-between items-center">
-              <span className="text-xs text-slate-400">Manage B-Tree / Unique indexes on {draft.name}</span>
+              <span className="text-xs text-[var(--tp-muted)]">Manage B-Tree / Unique indexes on {draft.name}</span>
               <button
                 onClick={addIndex}
                 className="px-2.5 py-1 rounded-lg text-xs bg-emerald-500/15 text-emerald-400 inline-flex items-center gap-1"
@@ -430,7 +430,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
               {draft.indexes.map((idxMeta, i) => (
                 <div
                   key={i}
-                  className="p-3 rounded-lg border border-slate-800 bg-slate-900/50 grid grid-cols-1 sm:grid-cols-4 gap-3 items-center text-xs"
+                  className="p-3 rounded-lg border border-[var(--tp-border)] bg-[var(--tp-elevated)]/40 grid grid-cols-1 sm:grid-cols-4 gap-3 items-center text-xs"
                 >
                   <input
                     value={idxMeta.name}
@@ -443,7 +443,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                         ),
                       }))
                     }
-                    className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 font-mono"
+                    className="px-2.5 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                   />
                   <input
                     value={idxMeta.columns.join(', ')}
@@ -465,7 +465,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                       }))
                     }
                     placeholder="col1, col2"
-                    className="sm:col-span-2 px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 font-mono"
+                    className="sm:col-span-2 px-2.5 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                   />
                   <div className="flex items-center justify-between">
                     <label className="flex items-center gap-1.5">
@@ -507,7 +507,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
         {subTab === 'fks' && (
           <div className="space-y-3">
             <div className="flex justify-between items-center">
-              <span className="text-xs text-slate-400">
+              <span className="text-xs text-[var(--tp-muted)]">
                 Define foreign key constraints linking {draft.name} to referenced tables.
               </span>
               <button
@@ -523,7 +523,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                 return (
                   <div
                     key={i}
-                    className="p-3 rounded-lg border border-slate-800 bg-slate-900/50 grid grid-cols-2 md:grid-cols-6 gap-2 items-center text-xs"
+                    className="p-3 rounded-lg border border-[var(--tp-border)] bg-[var(--tp-elevated)]/40 grid grid-cols-2 md:grid-cols-6 gap-2 items-center text-xs"
                   >
                     <input
                       value={fk.name}
@@ -536,7 +536,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                         }))
                       }
                       placeholder="fk_name"
-                      className="px-2 py-1.5 rounded bg-slate-950 border border-slate-800 font-mono"
+                      className="px-2 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                     />
                     <select
                       value={fk.columnName}
@@ -548,7 +548,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                           ),
                         }))
                       }
-                      className="px-2 py-1.5 rounded bg-slate-950 border border-slate-800"
+                      className="px-2 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)]"
                     >
                       {draft.columns.map((c) => (
                         <option key={c.name} value={c.name}>
@@ -566,7 +566,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                           ),
                         }))
                       }
-                      className="px-2 py-1.5 rounded bg-slate-950 border border-slate-800"
+                      className="px-2 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)]"
                     >
                       {(schemaObj?.tables ?? []).map((t) => (
                         <option key={t.name} value={t.name}>
@@ -584,7 +584,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                           ),
                         }))
                       }
-                      className="px-2 py-1.5 rounded bg-slate-950 border border-slate-800"
+                      className="px-2 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)]"
                     >
                       {(refTblObj?.columns ?? [{ name: 'id' }]).map((c) => (
                         <option key={c.name} value={c.name}>
@@ -602,7 +602,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                           ),
                         }))
                       }
-                      className="px-2 py-1.5 rounded bg-slate-950 border border-slate-800"
+                      className="px-2 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)]"
                     >
                       {['CASCADE', 'RESTRICT', 'SET NULL', 'NO ACTION'].map((act) => (
                         <option key={act} value={act}>
@@ -631,18 +631,18 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
         {subTab === 'triggers' && (
           <div className="space-y-4 text-xs">
             {!caps.supportsTriggers ? (
-              <div className="text-slate-400">Triggers are not supported on this engine.</div>
+              <div className="text-[var(--tp-muted)]">Triggers are not supported on this engine.</div>
             ) : (
               <>
                 <div className="space-y-2">
-                  <div className="font-semibold text-slate-300">Existing Triggers</div>
+                  <div className="font-semibold text-[var(--tp-text)]">Existing Triggers</div>
                   {draft.triggers.length === 0 ? (
-                    <div className="text-slate-500">No triggers defined on this table.</div>
+                    <div className="text-[var(--tp-muted)]">No triggers defined on this table.</div>
                   ) : (
                     draft.triggers.map((t) => (
                       <div
                         key={t.name}
-                        className="p-3 rounded-lg border border-slate-800 bg-slate-900/50 space-y-1.5"
+                        className="p-3 rounded-lg border border-[var(--tp-border)] bg-[var(--tp-elevated)]/40 space-y-1.5"
                       >
                         <div className="flex items-center justify-between">
                           <span className="font-semibold text-amber-400">
@@ -663,7 +663,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                             Drop
                           </button>
                         </div>
-                        <pre className="text-[11px] font-mono text-slate-400 whitespace-pre-wrap">
+                        <pre className="text-[11px] font-mono text-[var(--tp-muted)] whitespace-pre-wrap">
                           {t.definition}
                         </pre>
                       </div>
@@ -672,18 +672,18 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                 </div>
 
                 {!isNew && (
-                  <div className="p-3 rounded-lg border border-slate-800 bg-slate-900/40 space-y-2.5">
-                    <div className="font-semibold text-slate-200">Create New Trigger</div>
+                  <div className="p-3 rounded-lg border border-[var(--tp-border)] bg-[var(--tp-elevated)]/30 space-y-2.5">
+                    <div className="font-semibold text-[var(--tp-text)]">Create New Trigger</div>
                     <div className="grid grid-cols-3 gap-2">
                       <input
                         value={newTriggerName}
                         onChange={(e) => setNewTriggerName(e.target.value)}
-                        className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 font-mono"
+                        className="px-2.5 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                       />
                       <select
                         value={newTriggerTiming}
                         onChange={(e) => setNewTriggerTiming(e.target.value)}
-                        className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800"
+                        className="px-2.5 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)]"
                       >
                         <option value="BEFORE">BEFORE</option>
                         <option value="AFTER">AFTER</option>
@@ -691,7 +691,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                       <select
                         value={newTriggerEvent}
                         onChange={(e) => setNewTriggerEvent(e.target.value)}
-                        className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800"
+                        className="px-2.5 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)]"
                       >
                         <option value="INSERT">INSERT</option>
                         <option value="UPDATE">UPDATE</option>
@@ -702,11 +702,11 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                       rows={3}
                       value={newTriggerBody}
                       onChange={(e) => setNewTriggerBody(e.target.value)}
-                      className="w-full p-2.5 rounded bg-slate-950 border border-slate-800 font-mono"
+                      className="w-full p-2.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                     />
                     <button
                       onClick={handleCreateTrigger}
-                      className="px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold"
+                      className="px-3 py-1.5 rounded tp-accent-btn font-medium"
                     >
                       Deploy Trigger
                     </button>
@@ -718,7 +718,7 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
         )}
 
         {subTab === 'ddl' && (
-          <pre className="p-4 rounded-lg bg-slate-950 border border-slate-800 font-mono text-xs text-sky-300 whitespace-pre-wrap">
+          <pre className="p-4 rounded-lg bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono text-xs whitespace-pre-wrap" style={{ color: 'var(--tp-accent)' }}>
             {generatedSql || '-- No structural changes pending'}
           </pre>
         )}
@@ -726,11 +726,11 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
 
       {/* Review DDL Modal */}
       {reviewSql !== null && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl rounded-xl border border-slate-800 bg-slate-900 shadow-2xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between text-sm font-semibold">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl rounded-xl border border-[var(--tp-border)] bg-[var(--tp-surface)] text-[var(--tp-text)] shadow-2xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-[var(--tp-border)] bg-[var(--tp-elevated)] flex items-center justify-between text-sm font-semibold">
               <span>Review & Execute Table DDL</span>
-              <button onClick={() => setReviewSql(null)} className="text-slate-400">
+              <button onClick={() => setReviewSql(null)} className="text-[var(--tp-muted)] hover:text-[var(--tp-text)]">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -739,20 +739,20 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                 value={reviewSql}
                 onChange={(e) => setReviewSql(e.target.value)}
                 rows={12}
-                className="w-full p-3 rounded-lg bg-slate-950 border border-slate-800 font-mono text-xs text-slate-200"
+                className="w-full p-3 rounded-lg bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono text-xs text-[var(--tp-text)]"
               />
             </div>
-            <div className="px-4 py-3 border-t border-slate-800 flex justify-end gap-2">
+            <div className="px-4 py-3 border-t border-[var(--tp-border)] bg-[var(--tp-elevated)] flex justify-end gap-2">
               <button
                 onClick={() => setReviewSql(null)}
-                className="px-3 py-1.5 rounded-lg text-xs text-slate-400"
+                className="px-3 py-1.5 rounded-lg text-xs text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
               >
                 Cancel
               </button>
               <button
                 onClick={handleApply}
                 disabled={applying}
-                className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 inline-flex items-center gap-1.5"
+                className="px-4 py-1.5 rounded-lg text-xs font-medium tp-accent-btn inline-flex items-center gap-1.5"
               >
                 {applying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Apply DDL

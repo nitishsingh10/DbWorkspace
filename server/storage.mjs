@@ -8,13 +8,14 @@ export function resolveDataDir() {
     return path.resolve(process.env.OMNI_DATA_DIR);
   }
   const home = os.homedir();
+  const appId = 'com.nitishsingh.dbworkspace';
   if (process.platform === 'darwin') {
-    return path.join(home, 'Library', 'Application Support', 'com.omniworkbench.app');
+    return path.join(home, 'Library', 'Application Support', appId);
   }
   if (process.platform === 'win32') {
-    return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'com.omniworkbench.app');
+    return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), appId);
   }
-  return path.join(home, '.local', 'share', 'com.omniworkbench.app');
+  return path.join(process.env.XDG_DATA_HOME || path.join(home, '.local', 'share'), appId);
 }
 
 export const DATA_DIR = resolveDataDir();

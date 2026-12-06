@@ -2,11 +2,13 @@
 node_modules/
 .pnpm-store/
 
-# Build outputs
+# Build outputs & staged sidecar runtime
 dist/
 dist-ssr/
 src-tauri/target/
 src-tauri/gen/schemas/
+src-tauri/binaries/
+src-tauri/engine-dist/
 
 # OS & editor files
 .DS_Store
@@ -16,8 +18,9 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Logs & local environment
+# Logs, local env & private keys
 *.log
 *.local
+*.key
 .env
 .env.*

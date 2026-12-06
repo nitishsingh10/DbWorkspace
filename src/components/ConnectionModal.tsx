@@ -312,7 +312,7 @@ export function ConnectionModal({
                     className={`flex items-center gap-2 px-3 py-2.5 rounded-md border font-medium transition ${
                       active
                         ? 'border-blue-500 bg-blue-500/12 text-[var(--tp-text)]'
-                        : 'border-[var(--tp-border)] bg-[var(--tp-bg)] hover:border-slate-500 text-[var(--tp-muted)]'
+                        : 'border-[var(--tp-border)] bg-[var(--tp-bg)] hover:border-[var(--tp-muted)] text-[var(--tp-muted)]'
                     }`}
                   >
                     <EngineIcon engine={iconEng} className="w-4 h-4 shrink-0" />
@@ -350,7 +350,7 @@ export function ConnectionModal({
                         className={`flex items-center gap-1.5 px-2.5 py-2 rounded-md border text-[11px] font-medium transition ${
                           active
                             ? 'border-blue-500 bg-blue-500/12 text-[var(--tp-text)]'
-                            : 'border-[var(--tp-border)] bg-[var(--tp-bg)] hover:border-slate-500 text-[var(--tp-muted)]'
+                            : 'border-[var(--tp-border)] bg-[var(--tp-bg)] hover:border-[var(--tp-muted)] text-[var(--tp-muted)]'
                         }`}
                       >
                         <EngineIcon engine={iconEng} className="w-3.5 h-3.5 shrink-0" />

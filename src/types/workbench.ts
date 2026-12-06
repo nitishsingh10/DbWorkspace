@@ -13,6 +13,26 @@ export type EngineKind =
   | 'mssql'
   | 'redis';
 
+export type ThemeAppearance = 'dark' | 'light';
+export type ThemeRadius = 'sharp' | 'balanced' | 'rounded';
+export type ThemeDensity = 'comfortable' | 'compact';
+
+export interface WorkbenchThemeConfig {
+  id: string;
+  name: string;
+  appearance: ThemeAppearance;
+  bg: string;
+  surface: string;
+  elevated: string;
+  border: string;
+  text: string;
+  muted: string;
+  accent: string;
+  radius: ThemeRadius;
+  density: ThemeDensity;
+  editorFontSize: number;
+}
+
 export interface StoragePathsInfo {
   appDataDir: string;
   embeddedDbDir: string;

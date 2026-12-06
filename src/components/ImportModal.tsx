@@ -96,11 +96,20 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-      <div className="w-full max-w-xl rounded-xl border border-slate-800 bg-slate-900 overflow-hidden shadow-2xl text-xs">
-        <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-xl rounded-xl border border-[var(--tp-border)] bg-[var(--tp-surface)] text-[var(--tp-text)] overflow-hidden shadow-2xl text-xs"
+      >
+        <div className="px-4 py-3 border-b border-[var(--tp-border)] bg-[var(--tp-elevated)] flex items-center justify-between">
           <span className="text-sm font-semibold">Import CSV / JSON into Table</span>
-          <button onClick={onClose} className="text-slate-400">
+          <button
+            onClick={onClose}
+            className="text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -108,11 +117,11 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
         <div className="p-4 space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-slate-400 mb-1">Target Database</label>
+              <label className="block text-[var(--tp-muted)] mb-1">Target Database</label>
               <select
                 value={connectionId}
                 onChange={(e) => setConnectionId(e.target.value)}
-                className="w-full px-2.5 py-2 rounded bg-slate-950 border border-slate-800"
+                className="w-full px-2.5 py-2 rounded-md bg-[var(--tp-bg)] border border-[var(--tp-border)]"
               >
                 {sqlConns.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -122,18 +131,20 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
               </select>
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">New Table Name</label>
+              <label className="block text-[var(--tp-muted)] mb-1">New Table Name</label>
               <input
                 value={tableName}
                 onChange={(e) => setTableName(e.target.value)}
-                className="w-full px-2.5 py-2 rounded bg-slate-950 border border-slate-800 font-mono"
+                className="w-full px-2.5 py-2 rounded-md bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
               />
             </div>
           </div>
 
-          <label className="block border border-dashed border-slate-700 rounded-xl p-6 text-center cursor-pointer hover:border-sky-500/60">
-            <Upload className="w-6 h-6 text-sky-400 mx-auto mb-2" />
-            <div className="font-medium text-slate-200">Click to select a .csv or .json file</div>
+          <label className="block border border-dashed border-[var(--tp-border)] bg-[var(--tp-bg)] rounded-xl p-6 text-center cursor-pointer hover:border-[var(--tp-accent)] transition">
+            <Upload className="w-6 h-6 mx-auto mb-2" style={{ color: 'var(--tp-accent)' }} />
+            <div className="font-medium text-[var(--tp-text)]">
+              Click to select a .csv or .json file
+            </div>
             <input
               type="file"
               accept=".csv,.json"
@@ -154,14 +165,17 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
           {error && <div className="text-rose-400">{error}</div>}
         </div>
 
-        <div className="px-4 py-3 border-t border-slate-800 flex justify-end gap-2">
-          <button onClick={onClose} className="px-3 py-1.5 text-slate-400">
+        <div className="px-4 py-3 border-t border-[var(--tp-border)] bg-[var(--tp-elevated)] flex justify-end gap-2">
+          <button
+            onClick={onClose}
+            className="px-3 py-1.5 text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
+          >
             Cancel
           </button>
           <button
             onClick={handleImport}
             disabled={importing || columns.length === 0}
-            className="px-4 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+            className="px-4 py-1.5 rounded-lg tp-accent-btn font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
           >
             {importing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             Create Table & Import

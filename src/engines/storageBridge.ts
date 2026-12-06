@@ -12,6 +12,25 @@ export function getEngineApiBase(): string {
   return 'http://127.0.0.1:4310';
 }
 
+async function fetchWithStartupRetry(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    // When Tauri desktop launches the sidecar at startup, port 4310 may take ~300-800ms to bind.
+    if (isTauriEnv() && err instanceof TypeError) {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        await new Promise((r) => setTimeout(r, 250));
+        try {
+          return await fetch(url, init);
+        } catch {
+          // continue retrying briefly during sidecar boot
+        }
+      }
+    }
+    throw err;
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
   options: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number } = {}
@@ -21,7 +40,7 @@ export async function apiRequest<T>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(`${getEngineApiBase()}${path}`, {
+    const res = await fetchWithStartupRetry(`${getEngineApiBase()}${path}`, {
       method,
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,

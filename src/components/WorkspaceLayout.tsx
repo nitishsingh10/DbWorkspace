@@ -24,6 +24,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import brandLogo from '../assets/logo.png';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { PanelKind, WorkbenchPanelParams } from '../types/workbench';
 import { QueryWindowPanel } from './panels/QueryWindowPanel';
@@ -52,7 +53,7 @@ export function PanelContentView({ params }: { params: WorkbenchPanelParams }) {
     case 'kv_browser':
       return <KvBrowserPanel params={params} />;
     default:
-      return <div className="p-6 text-xs text-slate-400">Unknown panel kind</div>;
+      return <div className="p-6 text-xs text-[var(--tp-muted)]">Unknown panel kind</div>;
   }
 }
 
@@ -95,7 +96,7 @@ function WorkbenchTabHeader(props: IDockviewPanelHeaderProps) {
           popoutPanel(params);
         }}
         title="Pop Out to Separate Window"
-        className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-slate-700/70 text-slate-400 hover:text-sky-400 transition ml-1"
+        className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-[var(--tp-elevated)] text-[var(--tp-muted)] hover:text-[var(--tp-text)] transition ml-1"
       >
         <ExternalLink className="w-3 h-3" />
       </button>
@@ -105,7 +106,7 @@ function WorkbenchTabHeader(props: IDockviewPanelHeaderProps) {
           props.api.close();
         }}
         title="Close Tab"
-        className="p-0.5 rounded hover:bg-slate-700/70 text-slate-400 hover:text-rose-400 transition"
+        className="p-0.5 rounded hover:bg-[var(--tp-elevated)] text-[var(--tp-muted)] hover:text-rose-400 transition"
       >
         <X className="w-3 h-3" />
       </button>
@@ -145,21 +146,21 @@ function GroupHeaderActions(props: IDockviewHeaderActionsProps) {
       <button
         onClick={() => spawnInGroup()}
         title="New Query Tab in This Pane"
-        className="p-1 rounded hover:bg-slate-700/60 text-slate-400 hover:text-sky-400"
+        className="p-1 rounded hover:bg-[var(--tp-surface)] text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
       >
         <Plus className="w-3.5 h-3.5" />
       </button>
       <button
         onClick={() => spawnInGroup('right')}
         title="Split Right (New Query Window)"
-        className="p-1 rounded hover:bg-slate-700/60 text-slate-400 hover:text-sky-400"
+        className="p-1 rounded hover:bg-[var(--tp-surface)] text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
       >
         <SplitSquareHorizontal className="w-3.5 h-3.5" />
       </button>
       <button
         onClick={() => spawnInGroup('below')}
         title="Split Down (New Query Window)"
-        className="p-1 rounded hover:bg-slate-700/60 text-slate-400 hover:text-sky-400"
+        className="p-1 rounded hover:bg-[var(--tp-surface)] text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
       >
         <SplitSquareVertical className="w-3.5 h-3.5" />
       </button>
@@ -182,18 +183,18 @@ function WorkbenchWatermark(_props: IWatermarkPanelProps) {
   const targetConn = connections.find((c) => c.id === targetId);
 
   return (
-    <div className="h-full w-full flex items-center justify-center p-6 bg-slate-50 dark:bg-[#090d16]">
+    <div className="h-full w-full flex items-center justify-center p-6 bg-[var(--tp-bg)] text-[var(--tp-text)]">
       <div className="max-w-md text-center space-y-4">
-        <div className="w-12 h-12 rounded-2xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center mx-auto">
-          <TerminalSquare className="w-6 h-6 text-sky-400" />
-        </div>
+        <img
+          src={brandLogo}
+          alt="DbWorkspace"
+          className="w-12 h-12 rounded-2xl mx-auto shadow-sm"
+        />
         <div>
-          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            Multi-Window Database Studio
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Open multiple query windows, ER diagrams, table grids, and routine editors side by side
-            or drag tabs to split panes.
+          <h3 className="text-base font-semibold">DbWorkspace Studio</h3>
+          <p className="text-xs text-[var(--tp-muted)] mt-1 leading-relaxed">
+            Open query windows, table grids, schema designers, and ER diagrams side by side or
+            drag tabs to split panes.
           </p>
         </div>
         <div className="flex flex-wrap justify-center gap-2">
@@ -209,7 +210,7 @@ function WorkbenchWatermark(_props: IWatermarkPanelProps) {
                 connectionId: targetConn.id,
               });
             }}
-            className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 inline-flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-lg text-xs font-medium tp-accent-btn inline-flex items-center gap-1.5"
           >
             <TerminalSquare className="w-3.5 h-3.5" /> Open Query Window
           </button>
@@ -228,7 +229,7 @@ function WorkbenchWatermark(_props: IWatermarkPanelProps) {
                 diagramId: d.id,
               });
             }}
-            className="px-3.5 py-2 rounded-lg text-xs font-medium border border-slate-700 hover:bg-slate-800 inline-flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--tp-border)] bg-[var(--tp-surface)] hover:bg-[var(--tp-elevated)] inline-flex items-center gap-1.5"
           >
             <Network className="w-3.5 h-3.5 text-indigo-400" /> New ER Diagram
           </button>

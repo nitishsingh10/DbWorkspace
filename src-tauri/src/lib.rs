@@ -170,25 +170,86 @@ fn delete_embedded_db_files(app: AppHandle, connection_id: String) -> Result<(),
 
 struct EngineChildState(Mutex<Option<Child>>);
 
-fn ensure_local_engine_server() -> Option<Child> {
+#[tauri::command]
+fn shutdown_local_engine(app: AppHandle) {
+    let state = app.state::<EngineChildState>();
+    if let Ok(mut guard) = state.0.lock() {
+        if let Some(ref mut child) = *guard {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        *guard = None;
+    };
+}
+
+fn find_bundled_node_and_entry(app: &AppHandle) -> Option<(PathBuf, PathBuf)> {
+    let exe_dir = std::env::current_exe().ok()?.parent().map(|p| p.to_path_buf())?;
+    let sidecar_name = if cfg!(windows) { "omni-node.exe" } else { "omni-node" };
+    let sidecar_bin = exe_dir.join(sidecar_name);
+    if !sidecar_bin.exists() {
+        return None;
+    }
+
+    let res_dir = app.path().resource_dir().ok()?;
+    for rel in [
+        "engine/server/index.mjs",
+        "engine-dist/server/index.mjs",
+        "server/index.mjs",
+    ] {
+        let candidate = res_dir.join(rel);
+        if candidate.exists() {
+            return Some((sidecar_bin, candidate));
+        }
+    }
+    None
+}
+
+fn ensure_local_engine_server(app: &AppHandle) -> Option<Child> {
     if TcpStream::connect("127.0.0.1:4310").is_ok() {
         return None;
     }
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let server_entry = manifest_dir
-        .parent()
-        .map(|p| p.join("server/index.mjs"))
-        .filter(|p| p.exists())?;
 
-    let node_bin = ["/usr/local/bin/node", "/opt/homebrew/bin/node", "/usr/bin/node", "node"]
-        .into_iter()
-        .find(|p| *p == "node" || std::path::Path::new(p).exists())
-        .unwrap_or("node");
+    let (bin_path, entry_path) = if let Some(pair) = find_bundled_node_and_entry(app) {
+        pair
+    } else {
+        #[cfg(debug_assertions)]
+        {
+            let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            let server_entry = manifest_dir
+                .parent()
+                .map(|p| p.join("server/index.mjs"))
+                .filter(|p| p.exists())?;
+            let node_bin = [
+                "/usr/local/bin/node",
+                "/opt/homebrew/bin/node",
+                "/usr/bin/node",
+                "node",
+            ]
+            .into_iter()
+            .find(|p| *p == "node" || std::path::Path::new(p).exists())
+            .unwrap_or("node");
+            (PathBuf::from(node_bin), server_entry)
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            return None;
+        }
+    };
 
-    Command::new(node_bin)
-        .arg(server_entry)
-        .spawn()
-        .ok()
+    let mut cmd = Command::new(bin_path);
+    cmd.arg(entry_path);
+    if let Ok(data_dir) = storage::app_data_root(app) {
+        cmd.env("OMNI_DATA_DIR", data_dir);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    cmd.spawn().ok()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -196,10 +257,12 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(ConnectionManager::default())
         .manage(EngineChildState(Mutex::new(None)))
         .setup(|app| {
-            let child = ensure_local_engine_server();
+            let child = ensure_local_engine_server(app.handle());
             if let Some(c) = child {
                 let state = app.state::<EngineChildState>();
                 if let Ok(mut guard) = state.0.lock() {
@@ -224,18 +287,14 @@ pub fn run() {
             read_text_file,
             write_text_file,
             delete_embedded_db_files,
+            shutdown_local_engine,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building OmniWorkbench");
+        .expect("error while building DbWorkspace");
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
-            let state = app_handle.state::<EngineChildState>();
-            if let Ok(mut guard) = state.0.lock() {
-                if let Some(ref mut child) = *guard {
-                    let _ = child.kill();
-                }
-            };
+            shutdown_local_engine(app_handle.clone());
         }
     });
 }

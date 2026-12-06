@@ -194,7 +194,7 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter..."
-            className="w-full pl-6 pr-2 py-1 text-xs rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] focus:outline-none focus:border-blue-500"
+            className="w-full pl-6 pr-2 py-1 text-xs rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] focus:outline-none"
           />
         </div>
         <button
@@ -231,7 +231,7 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
                 }}
                 className={`group flex items-center justify-between px-1.5 py-1 rounded cursor-pointer ${
                   isFocused
-                    ? 'bg-blue-500/15 text-[var(--tp-text)]'
+                    ? 'tp-accent-soft text-[var(--tp-text)]'
                     : 'hover:bg-[var(--tp-elevated)] text-[var(--tp-text)]'
                 }`}
               >

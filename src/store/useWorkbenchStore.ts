@@ -11,8 +11,17 @@ import {
   QueryHistoryItem,
   SavedQuery,
   StoragePathsInfo,
+  ThemeAppearance,
   WorkbenchPanelParams,
+  WorkbenchThemeConfig,
 } from '../types/workbench';
+import {
+  DEFAULT_THEME_CONFIG,
+  THEME_PRESETS,
+  applyThemeToDocument,
+  normalizeThemeConfig,
+} from '../themes/themeManager';
+import { UpdateCheckOutcome, checkForAppUpdate } from '../services/updaterService';
 import {
   cleanupEmbeddedStorage,
   connectDatabase,
@@ -27,7 +36,10 @@ import { isTauriEnv, readStore, writeStore } from '../engines/storageBridge';
 
 interface WorkbenchState {
   initialized: boolean;
-  theme: 'dark' | 'light';
+  theme: ThemeAppearance;
+  themeConfig: WorkbenchThemeConfig;
+  autoCheckUpdates: boolean;
+  updateInfo: UpdateCheckOutcome | null;
   activeView: 'home' | 'workspace';
   storagePaths: StoragePathsInfo | null;
   connections: ConnectionProfile[];
@@ -45,7 +57,10 @@ interface WorkbenchState {
   bottomDrawerTab: 'output' | 'history';
 
   init: () => Promise<void>;
-  setTheme: (theme: 'dark' | 'light') => void;
+  setTheme: (theme: ThemeAppearance) => void;
+  setThemeConfig: (config: WorkbenchThemeConfig) => void;
+  setAutoCheckUpdates: (enabled: boolean) => Promise<void>;
+  setUpdateInfo: (info: UpdateCheckOutcome | null) => void;
   setActiveView: (view: 'home' | 'workspace') => void;
   setDockApi: (api: DockviewApi | null) => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -97,7 +112,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
   return {
     initialized: false,
-    theme: 'dark',
+    theme: DEFAULT_THEME_CONFIG.appearance,
+    themeConfig: DEFAULT_THEME_CONFIG,
+    autoCheckUpdates: true,
+    updateInfo: null,
     activeView: 'home',
     storagePaths: null,
     connections: [],
@@ -117,17 +135,26 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     init: async () => {
       if (get().initialized) return;
 
-      const [storedConns, storedDiagrams, storedQueries, storedHistory, storedTheme, paths] =
-        await Promise.all([
-          readStore<ConnectionProfile[]>('connections', []),
-          readStore<ErDiagram[]>('diagrams', []),
-          readStore<SavedQuery[]>('saved_queries', []),
-          readStore<QueryHistoryItem[]>('query_history', []),
-          readStore<'dark' | 'light'>('theme', 'dark'),
-          getStoragePaths(),
-        ]);
+      const [
+        storedConns,
+        storedDiagrams,
+        storedQueries,
+        storedHistory,
+        storedThemeRaw,
+        storedAutoUpdates,
+        paths,
+      ] = await Promise.all([
+        readStore<ConnectionProfile[]>('connections', []),
+        readStore<ErDiagram[]>('diagrams', []),
+        readStore<SavedQuery[]>('saved_queries', []),
+        readStore<QueryHistoryItem[]>('query_history', []),
+        readStore<unknown>('theme', DEFAULT_THEME_CONFIG),
+        readStore<boolean>('auto_check_updates', true),
+        getStoragePaths(),
+      ]);
 
-      document.documentElement.classList.toggle('dark', storedTheme === 'dark');
+      const themeConfig = normalizeThemeConfig(storedThemeRaw);
+      applyThemeToDocument(themeConfig);
       startMainWindowEngineRpcHost((id) => get().connections.find((c) => c.id === id));
 
       set({
@@ -137,9 +164,19 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         diagrams: storedDiagrams,
         savedQueries: storedQueries,
         queryHistory: storedHistory,
-        theme: storedTheme,
+        theme: themeConfig.appearance,
+        themeConfig,
+        autoCheckUpdates: storedAutoUpdates !== false,
         focusedConnectionId: storedConns[0]?.id ?? null,
       });
+
+      if (!isPopoutWindow() && isTauriEnv() && storedAutoUpdates !== false) {
+        checkForAppUpdate()
+          .then((outcome) => {
+            if (outcome.available) set({ updateInfo: outcome });
+          })
+          .catch(() => {});
+      }
 
       if (isPopoutWindow()) {
         const panelId = new URLSearchParams(window.location.search).get('popout');
@@ -156,11 +193,24 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }
     },
 
-    setTheme: (theme) => {
-      document.documentElement.classList.toggle('dark', theme === 'dark');
-      writeStore('theme', theme);
-      set({ theme });
+    setTheme: (appearance) => {
+      const targetPreset =
+        THEME_PRESETS.find((p) => p.appearance === appearance) ?? DEFAULT_THEME_CONFIG;
+      get().setThemeConfig(targetPreset);
     },
+
+    setThemeConfig: (themeConfig) => {
+      applyThemeToDocument(themeConfig);
+      writeStore('theme', themeConfig);
+      set({ themeConfig, theme: themeConfig.appearance });
+    },
+
+    setAutoCheckUpdates: async (autoCheckUpdates) => {
+      set({ autoCheckUpdates });
+      await writeStore('auto_check_updates', autoCheckUpdates);
+    },
+
+    setUpdateInfo: (updateInfo) => set({ updateInfo }),
 
     setActiveView: (activeView) => set({ activeView }),
     setDockApi: (dockApi) => set({ dockApi }),
@@ -454,7 +504,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         const url = `/?popout=${encodeURIComponent(params.panelId)}`;
         const win = new WebviewWindow(label, {
           url,
-          title: `${params.title} — OmniWorkbench`,
+          title: `${params.title} — DbWorkspace`,
           width: 1120,
           height: 760,
           resizable: true,

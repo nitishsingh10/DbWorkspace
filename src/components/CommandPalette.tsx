@@ -203,28 +203,31 @@ export function CommandPalette() {
   return (
     <div
       onClick={() => setCommandPaletteOpen(false)}
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start justify-center pt-20 p-4"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-start justify-center pt-20 p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden"
+        className="w-full max-w-xl rounded-xl border border-[var(--tp-border)] bg-[var(--tp-surface)] text-[var(--tp-text)] shadow-2xl overflow-hidden"
       >
-        <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-800">
-          <Search className="w-4 h-4 text-slate-400" />
+        <div className="flex items-center gap-2 px-4 py-3 border-b border-[var(--tp-border)] bg-[var(--tp-elevated)]">
+          <Search className="w-4 h-4 text-[var(--tp-muted)]" />
           <input
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Jump to table, view, function, procedure, diagram, or action..."
-            className="flex-1 bg-transparent text-sm text-white focus:outline-none"
+            className="flex-1 bg-transparent text-sm text-[var(--tp-text)] placeholder:text-[var(--tp-muted)] focus:outline-none"
           />
-          <button onClick={() => setCommandPaletteOpen(false)} className="text-slate-400">
+          <button
+            onClick={() => setCommandPaletteOpen(false)}
+            className="text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="max-h-80 overflow-y-auto divide-y divide-slate-800/50">
+        <div className="max-h-80 overflow-y-auto divide-y divide-[var(--tp-border)]/60">
           {filtered.length === 0 ? (
-            <div className="p-4 text-xs text-slate-500 text-center">No matches found</div>
+            <div className="p-4 text-xs text-[var(--tp-muted)] text-center">No matches found</div>
           ) : (
             filtered.map((item) => (
               <button
@@ -234,18 +237,20 @@ export function CommandPalette() {
                   setCommandPaletteOpen(false);
                   setQuery('');
                 }}
-                className="w-full px-4 py-2.5 flex items-center justify-between hover:bg-sky-500/10 text-left transition"
+                className="w-full px-4 py-2.5 flex items-center justify-between hover:bg-[var(--tp-elevated)] text-left transition"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   {item.icon}
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-slate-100 truncate">
+                    <div className="text-xs font-medium text-[var(--tp-text)] truncate">
                       {item.label}
                     </div>
-                    <div className="text-[11px] text-slate-400 truncate">{item.sublabel}</div>
+                    <div className="text-[11px] text-[var(--tp-muted)] truncate">
+                      {item.sublabel}
+                    </div>
                   </div>
                 </div>
-                <span className="text-[10px] text-slate-500">Enter</span>
+                <span className="text-[10px] text-[var(--tp-muted)]">Enter</span>
               </button>
             ))
           )}

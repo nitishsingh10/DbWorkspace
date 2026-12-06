@@ -5,21 +5,20 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --tp-bg: #f4f5f7;
-  --tp-surface: #ffffff;
-  --tp-elevated: #eceef2;
-  --tp-border: #dfe2e8;
-  --tp-text: #181a1f;
-  --tp-muted: #6b7280;
-}
-
-.dark {
-  --tp-bg: #181a1f;
-  --tp-surface: #1e2127;
-  --tp-elevated: #242830;
-  --tp-border: #2e333d;
-  --tp-text: #e5e7eb;
-  --tp-muted: #9ca3af;
+  --tp-bg: #13161c;
+  --tp-surface: #1a1e26;
+  --tp-elevated: #212630;
+  --tp-border: #2d3340;
+  --tp-text: #e6edf3;
+  --tp-muted: #8b949e;
+  --tp-accent: #3b82f6;
+  --tp-accent-soft: rgba(59, 130, 246, 0.14);
+  --tp-accent-border: rgba(59, 130, 246, 0.38);
+  --tp-accent-fg: #ffffff;
+  --tp-radius: 8px;
+  --tp-radius-sm: 6px;
+  --tp-row-py: 8px;
+  --tp-editor-size: 13px;
 }
 
 html,
@@ -32,6 +31,27 @@ body,
   background-color: var(--tp-bg);
   color: var(--tp-text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Shared accent helpers aligned with active theme */
+.tp-accent-btn {
+  background-color: var(--tp-accent);
+  color: var(--tp-accent-fg);
+  transition: filter 140ms ease, opacity 140ms ease;
+}
+.tp-accent-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.tp-accent-soft {
+  background-color: var(--tp-accent-soft);
+  color: var(--tp-accent);
+  border-color: var(--tp-accent-border);
+}
+
+.tp-code-editor .cm-editor {
+  font-size: var(--tp-editor-size);
 }
 
 /* TablePlus-inspired Dockview theme */
@@ -39,7 +59,7 @@ body,
   --dv-background-color: var(--tp-bg);
   --dv-group-view-background-color: var(--tp-surface);
   --dv-tabs-and-actions-container-background-color: var(--tp-elevated);
-  --dv-tabs-and-actions-container-height: 32px;
+  --dv-tabs-and-actions-container-height: 34px;
   --dv-activegroup-visiblepanel-tab-background-color: var(--tp-surface);
   --dv-activegroup-hiddenpanel-tab-background-color: transparent;
   --dv-inactivegroup-visiblepanel-tab-background-color: var(--tp-surface);
@@ -50,19 +70,19 @@ body,
   --dv-inactivegroup-hiddenpanel-tab-color: var(--tp-muted);
   --dv-separator-border: var(--tp-border);
   --dv-tab-divider-color: var(--tp-border);
-  --dv-drag-over-background-color: rgba(59, 130, 246, 0.14);
-  --dv-drag-over-border-color: #3b82f6;
+  --dv-drag-over-background-color: var(--tp-accent-soft);
+  --dv-drag-over-border-color: var(--tp-accent);
   --dv-paneview-header-border-color: var(--tp-border);
 }
 
 .dockview-theme-workbench .dv-tab {
   border-right: 1px solid var(--tp-border);
   font-size: 12px;
-  padding: 0 6px 0 10px;
+  padding: 0 8px 0 11px;
 }
 
 .dockview-theme-workbench .dv-active-tab {
-  box-shadow: inset 0 2px 0 #3b82f6;
+  box-shadow: inset 0 2px 0 var(--tp-accent);
 }
 
 ::-webkit-scrollbar {
@@ -73,23 +93,23 @@ body,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(156, 163, 175, 0.25);
+  background: rgba(156, 163, 175, 0.24);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(156, 163, 175, 0.45);
+  background: rgba(156, 163, 175, 0.42);
 }
 
 .react-flow__attribution {
   display: none;
 }
 
-.dark .react-flow__controls-button {
-  background-color: #242830;
-  border-color: #2e333d;
-  color: #e5e7eb;
-  fill: #e5e7eb;
+.react-flow__controls-button {
+  background-color: var(--tp-elevated) !important;
+  border-color: var(--tp-border) !important;
+  color: var(--tp-text) !important;
+  fill: var(--tp-text) !important;
 }
-.dark .react-flow__controls-button:hover {
-  background-color: #2e333d;
+.react-flow__controls-button:hover {
+  background-color: var(--tp-surface) !important;
 }
