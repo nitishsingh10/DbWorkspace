@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -12,6 +12,7 @@ import {
   RefreshCw,
   RotateCcw,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { useWorkbenchStore } from '../../store/useWorkbenchStore';
@@ -23,6 +24,7 @@ import {
 } from '../../engines/sqlDialect';
 import { ResultSet, TableMeta, WorkbenchPanelParams } from '../../types/workbench';
 import { TableDesignerPanel } from './TableDesignerPanel';
+import { ImportModal } from '../ImportModal';
 
 interface PendingInsert {
   tempId: string;
@@ -79,10 +81,22 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
     colIdx: number;
     colName: string;
     draftVal: string;
+    origDraftVal: string;
+    initialNull?: boolean;
   } | null>(null);
+
+  const [colWidths, setColWidths] = useState<Record<string, number>>({});
+  const resizingRef = useRef<{
+    colName: string;
+    startX: number;
+    startWidth: number;
+    didDrag: boolean;
+  } | null>(null);
+  const suppressNextSortRef = useRef(false);
 
   const [reviewSql, setReviewSql] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const loadRows = useCallback(async () => {
     if (!conn || !tableName) return;
@@ -128,7 +142,18 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
   }, [conn?.id, schemaName, tableName, appliedWhere, sortCol, sortDir, page, pageSize, tabMode]);
 
   const columns = useMemo(() => {
-    if (resultSet && resultSet.columns.length > 0) return resultSet.columns;
+    const metaMap = new Map(
+      (tableMeta?.columns ?? []).map((c) => [c.name.toLowerCase(), c])
+    );
+    if (resultSet && resultSet.columns.length > 0) {
+      return resultSet.columns.map((c) => {
+        const schemaCol = metaMap.get(c.name.toLowerCase());
+        return {
+          ...c,
+          dataType: schemaCol?.dataType || c.dataType,
+        };
+      });
+    }
     if (tableMeta) {
       return tableMeta.columns.map((c) => ({
         name: c.name,
@@ -141,29 +166,92 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
 
   const rows = resultSet?.rows ?? [];
 
+  useEffect(() => {
+    setColWidths({});
+  }, [conn?.id, schemaName, tableName]);
+
+  useEffect(() => {
+    if (columns.length === 0) return;
+    setColWidths((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      columns.forEach((col, ci) => {
+        if (next[col.name] !== undefined) return;
+        let maxLen = Math.max(col.name.length + 5, (col.dataType || '').length);
+        for (let r = 0; r < Math.min(rows.length, 40); r++) {
+          const val = rows[r]?.[ci];
+          if (val !== null && val !== undefined) {
+            const str = typeof val === 'object' ? JSON.stringify(val) : String(val);
+            if (str.length > maxLen) maxLen = str.length;
+          }
+        }
+        next[col.name] = Math.min(300, Math.max(96, Math.round(Math.min(34, maxLen) * 7.8 + 32)));
+        changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [columns, rows]);
+
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      const r = resizingRef.current;
+      if (!r) return;
+      const delta = e.clientX - r.startX;
+      if (Math.abs(delta) > 2) r.didDrag = true;
+      const nextW = Math.min(600, Math.max(64, r.startWidth + delta));
+      setColWidths((prev) => ({ ...prev, [r.colName]: nextW }));
+    };
+    const onMouseUp = () => {
+      if (resizingRef.current?.didDrag) {
+        suppressNextSortRef.current = true;
+      }
+      resizingRef.current = null;
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, []);
+
+  const totalTableWidth = useMemo(() => {
+    const colsSum = columns.reduce((sum, c) => sum + (colWidths[c.name] ?? 130), 0);
+    return 40 + colsSum;
+  }, [columns, colWidths]);
+
   const pendingChangeCount =
     Object.keys(editedCells).length + deletedRowIndices.size + insertedRows.length;
 
   const parseInputToTyped = (raw: string, dataType: string): unknown => {
     const dt = dataType.toLowerCase();
+    const isDecimalType =
+      dt.includes('decimal') || dt.includes('numeric') || dt.includes('money');
+    const isIntType = dt.includes('int') || dt.includes('serial');
+    const isFloatType = dt.includes('float') || dt.includes('double') || dt.includes('real');
+    const isNumericType = isDecimalType || isIntType || isFloatType;
+
+    if (isNumericType && raw.trim() === '') {
+      return null;
+    }
     if (dt.includes('bool')) {
       if (raw.toLowerCase() === 'true' || raw === '1') return true;
       if (raw.toLowerCase() === 'false' || raw === '0') return false;
+      if (raw.trim() === '') return null;
     }
-    if (
-      (dt.includes('int') ||
-        dt.includes('serial') ||
-        dt.includes('numeric') ||
-        dt.includes('decimal') ||
-        dt.includes('float') ||
-        dt.includes('double') ||
-        dt.includes('real')) &&
-      raw.trim() !== '' &&
-      !isNaN(Number(raw))
-    ) {
-      return Number(raw);
+    if (isDecimalType) {
+      // Preserve fixed-point decimal strings (e.g. "65.00") so trailing zeros are not stripped
+      return raw.trim();
+    }
+    if ((isIntType || isFloatType) && raw.trim() !== '' && !isNaN(Number(raw))) {
+      const num = Number(raw);
+      if (dt.includes('bigint') && !Number.isSafeInteger(num)) {
+        return raw.trim();
+      }
+      return num;
     }
     if (dt.includes('json')) {
+      if (raw.trim() === '') return null;
       try {
         return JSON.parse(raw);
       } catch {
@@ -173,52 +261,111 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
     return raw;
   };
 
-  const commitCellDraft = (setNull = false) => {
+  const commitCellDraft = (setNull = false, moveDelta?: -1 | 1) => {
     if (!editingTarget) return;
-    const colMeta = columns[editingTarget.colIdx];
-    const nextVal = setNull
-      ? null
-      : parseInputToTyped(editingTarget.draftVal, colMeta?.dataType || '');
+    const isUnchanged = !setNull && editingTarget.draftVal === editingTarget.origDraftVal;
 
-    if (editingTarget.kind === 'existing') {
-      const rIdx = Number(editingTarget.rowKey);
-      const origVal = rows[rIdx]?.[editingTarget.colIdx];
-      setEditedCells((prev) => {
-        const rowEdits = { ...(prev[rIdx] ?? {}) };
-        if (JSON.stringify(origVal) === JSON.stringify(nextVal)) {
-          delete rowEdits[editingTarget.colIdx];
-        } else {
-          rowEdits[editingTarget.colIdx] = nextVal;
-        }
-        const next = { ...prev };
-        if (Object.keys(rowEdits).length === 0) delete next[rIdx];
-        else next[rIdx] = rowEdits;
-        return next;
-      });
-    } else {
-      const tempId = String(editingTarget.rowKey);
-      setInsertedRows((prev) =>
-        prev.map((ins) =>
-          ins.tempId === tempId
-            ? { ...ins, values: { ...ins.values, [editingTarget.colName]: nextVal } }
-            : ins
-        )
-      );
+    if (!isUnchanged) {
+      const colMeta = columns[editingTarget.colIdx];
+      const keepNullFromEmpty = Boolean(editingTarget.initialNull && editingTarget.draftVal === '');
+      const nextVal =
+        setNull || keepNullFromEmpty
+          ? null
+          : parseInputToTyped(editingTarget.draftVal, colMeta?.dataType || '');
+
+      if (editingTarget.kind === 'existing') {
+        const rIdx = Number(editingTarget.rowKey);
+        const origVal = rows[rIdx]?.[editingTarget.colIdx];
+        setEditedCells((prev) => {
+          const rowEdits = { ...(prev[rIdx] ?? {}) };
+          if (JSON.stringify(origVal) === JSON.stringify(nextVal)) {
+            delete rowEdits[editingTarget.colIdx];
+          } else {
+            rowEdits[editingTarget.colIdx] = nextVal;
+          }
+          const next = { ...prev };
+          if (Object.keys(rowEdits).length === 0) delete next[rIdx];
+          else next[rIdx] = rowEdits;
+          return next;
+        });
+      } else {
+        const tempId = String(editingTarget.rowKey);
+        setInsertedRows((prev) =>
+          prev.map((ins) =>
+            ins.tempId === tempId
+              ? { ...ins, values: { ...ins.values, [editingTarget.colName]: nextVal } }
+              : ins
+          )
+        );
+      }
     }
+
+    if (moveDelta) {
+      const nextCi = editingTarget.colIdx + moveDelta;
+      if (nextCi >= 0 && nextCi < columns.length) {
+        const nextCol = columns[nextCi];
+        let nextRaw: unknown;
+        if (editingTarget.kind === 'existing') {
+          const rIdx = Number(editingTarget.rowKey);
+          nextRaw =
+            nextCi in (editedCells[rIdx] ?? {})
+              ? editedCells[rIdx][nextCi]
+              : rows[rIdx]?.[nextCi];
+        } else {
+          const ins = insertedRows.find((x) => x.tempId === String(editingTarget.rowKey));
+          nextRaw = ins?.values[nextCol.name];
+        }
+        const nextDraft =
+          nextRaw === null || nextRaw === undefined
+            ? ''
+            : typeof nextRaw === 'object'
+              ? JSON.stringify(nextRaw)
+              : String(nextRaw);
+        setEditingTarget({
+          kind: editingTarget.kind,
+          rowKey: editingTarget.rowKey,
+          colIdx: nextCi,
+          colName: nextCol.name,
+          draftVal: nextDraft,
+          origDraftVal: nextDraft,
+          initialNull: nextRaw === null || nextRaw === undefined,
+        });
+        return;
+      }
+    }
+
     setEditingTarget(null);
   };
 
   const handleAddRow = () => {
+    if (columns.length === 0) return;
     const defaults: Record<string, unknown> = {};
     for (const c of columns) {
       const tm = tableMeta?.columns.find((x) => x.name === c.name);
-      if (tm?.isAutoIncrement) continue;
+      if (tm?.isAutoIncrement || tm?.defaultValue != null) continue;
       defaults[c.name] = null;
     }
-    setInsertedRows((prev) => [
-      ...prev,
-      { tempId: `ins_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, values: defaults },
-    ]);
+    const tempId = `ins_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    setInsertedRows((prev) => [...prev, { tempId, values: defaults }]);
+
+    const firstEditableIdx = Math.max(
+      0,
+      columns.findIndex(
+        (c) => !tableMeta?.columns.find((x) => x.name === c.name)?.isAutoIncrement
+      )
+    );
+    const firstCol = columns[firstEditableIdx];
+    if (firstCol) {
+      setEditingTarget({
+        kind: 'insert',
+        rowKey: tempId,
+        colIdx: firstEditableIdx,
+        colName: firstCol.name,
+        draftVal: '',
+        origDraftVal: '',
+        initialNull: true,
+      });
+    }
   };
 
   const buildPendingSql = (): string => {
@@ -248,10 +395,13 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
         .join(' AND ');
     };
 
+    const isMysql = getEngineCapabilities(conn.engine).sqlDialect === 'mysql';
+    const limitSuffix = pkCols.length === 0 && isMysql ? ' LIMIT 1' : '';
+
     for (const rIdx of deletedRowIndices) {
       const row = rows[rIdx];
       if (!row) continue;
-      statements.push(`DELETE FROM ${full} WHERE ${buildWhereForRow(row)};`);
+      statements.push(`DELETE FROM ${full} WHERE ${buildWhereForRow(row)}${limitSuffix};`);
     }
 
     for (const [rIdxStr, colEdits] of Object.entries(editedCells)) {
@@ -265,7 +415,7 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
       );
       if (setPairs.length > 0) {
         statements.push(
-          `UPDATE ${full} SET ${setPairs.join(', ')} WHERE ${buildWhereForRow(row)};`
+          `UPDATE ${full} SET ${setPairs.join(', ')} WHERE ${buildWhereForRow(row)}${limitSuffix};`
         );
       }
     }
@@ -273,7 +423,9 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
     for (const ins of insertedRows) {
       const entries = Object.entries(ins.values).filter(([_, v]) => v !== undefined);
       if (entries.length === 0) {
-        statements.push(`INSERT INTO ${full} DEFAULT VALUES;`);
+        statements.push(
+          isMysql ? `INSERT INTO ${full} () VALUES ();` : `INSERT INTO ${full} DEFAULT VALUES;`
+        );
       } else {
         const colNames = entries.map(([k]) => quoteIdent(k, conn.engine)).join(', ');
         const vals = entries.map(([_, v]) => sqlLiteral(v)).join(', ');
@@ -284,12 +436,12 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
     return statements.join('\n');
   };
 
-  const handleApplyConfirm = async () => {
-    if (!conn || !reviewSql) return;
+  const executePendingSql = async (sqlToRun: string) => {
+    if (!conn || !sqlToRun.trim()) return;
     setApplying(true);
     setError(null);
     try {
-      await executeSqlForConnection(conn.id, reviewSql, `Apply ${tableName}`);
+      await executeSqlForConnection(conn.id, sqlToRun, `Apply ${tableName}`);
       setReviewSql(null);
       await loadRows();
     } catch (e) {
@@ -297,6 +449,15 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
     } finally {
       setApplying(false);
     }
+  };
+
+  const handleSaveDirect = async () => {
+    const sql = buildPendingSql();
+    if (sql) await executePendingSql(sql);
+  };
+
+  const handleApplyConfirm = async () => {
+    if (reviewSql) await executePendingSql(reviewSql);
   };
 
   const exportCsv = () => {
@@ -343,7 +504,7 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
                   }
                 }}
                 placeholder="Filter (SQL WHERE, e.g. id > 0)"
-                className="flex-1 max-w-md px-2 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono text-xs focus:outline-none focus:border-blue-500"
+                className="flex-1 max-w-md px-2 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono text-xs focus:outline-none focus:border-[var(--tp-accent)]"
               />
               <button
                 onClick={() => {
@@ -358,12 +519,21 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
 
             <div className="flex items-center gap-1.5">
               {!isView && (
-                <button
-                  onClick={handleAddRow}
-                  className="px-2.5 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] hover:bg-[var(--tp-bg)] inline-flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Row
-                </button>
+                <>
+                  <button
+                    onClick={handleAddRow}
+                    className="px-2.5 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] hover:bg-[var(--tp-bg)] inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Row
+                  </button>
+                  <button
+                    onClick={() => setImportOpen(true)}
+                    className="px-2.5 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] hover:bg-[var(--tp-bg)] inline-flex items-center gap-1"
+                    title="Upload .sql, .csv, .tsv or .json file"
+                  >
+                    <Upload className="w-3.5 h-3.5" /> Import
+                  </button>
+                </>
               )}
               <button
                 onClick={exportCsv}
@@ -384,7 +554,7 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
           {pendingChangeCount > 0 && (
             <div className="px-3 py-1.5 bg-amber-500/12 border-b border-amber-500/30 flex items-center justify-between text-xs">
               <span className="text-amber-400 font-medium">
-                {pendingChangeCount} pending change(s)
+                {pendingChangeCount} pending change(s) — click any cell to edit, Tab for next
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -392,6 +562,7 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
                     setEditedCells({});
                     setDeletedRowIndices(new Set());
                     setInsertedRows([]);
+                    setEditingTarget(null);
                   }}
                   className="px-2 py-0.5 rounded border border-[var(--tp-border)] hover:bg-[var(--tp-elevated)] inline-flex items-center gap-1"
                 >
@@ -399,9 +570,17 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
                 </button>
                 <button
                   onClick={() => setReviewSql(buildPendingSql())}
-                  className="px-2.5 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold inline-flex items-center gap-1"
+                  className="px-2 py-0.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] hover:bg-[var(--tp-elevated)] inline-flex items-center gap-1"
                 >
-                  <Check className="w-3 h-3" /> Commit Changes
+                  Review SQL
+                </button>
+                <button
+                  onClick={handleSaveDirect}
+                  disabled={applying}
+                  className="px-2.5 py-0.5 rounded tp-accent-btn font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  {applying ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                  Save ({pendingChangeCount})
                 </button>
               </div>
             </div>
@@ -414,8 +593,17 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
           )}
 
           {/* Data Grid */}
-          <div className="flex-1 overflow-auto">
-            <table className="w-full text-left border-collapse text-xs">
+          <div className="flex-1 overflow-auto pb-8">
+            <table
+              className="table-fixed text-left border-collapse text-xs"
+              style={{ width: totalTableWidth, minWidth: '100%' }}
+            >
+              <colgroup>
+                <col style={{ width: 40 }} />
+                {columns.map((col, ci) => (
+                  <col key={`${col.name}_${ci}`} style={{ width: colWidths[col.name] ?? 130 }} />
+                ))}
+              </colgroup>
               <thead className="sticky top-0 bg-[var(--tp-elevated)] z-10 border-b border-[var(--tp-border)]">
                 <tr>
                   <th className="px-2 py-1.5 w-10 border-r border-[var(--tp-border)] text-[10px] text-[var(--tp-muted)]">
@@ -423,10 +611,15 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
                   </th>
                   {columns.map((col, ci) => {
                     const isPk = pkCols.includes(col.name);
+                    const curW = colWidths[col.name] ?? 130;
                     return (
                       <th
                         key={ci}
                         onClick={() => {
+                          if (suppressNextSortRef.current) {
+                            suppressNextSortRef.current = false;
+                            return;
+                          }
                           if (sortCol === col.name) {
                             setSortDir((d) => (d === 'ASC' ? 'DESC' : 'ASC'));
                           } else {
@@ -434,21 +627,36 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
                             setSortDir('ASC');
                           }
                         }}
-                        className="px-2.5 py-1.5 font-semibold border-r border-[var(--tp-border)] whitespace-nowrap cursor-pointer hover:bg-[var(--tp-surface)]"
+                        className="relative px-2.5 py-1.5 font-semibold border-r border-[var(--tp-border)] whitespace-nowrap cursor-pointer hover:bg-[var(--tp-surface)] overflow-hidden"
                       >
-                        <div className="flex items-center gap-1">
-                          {isPk && <span className="text-[10px] text-amber-400">PK</span>}
-                          <span>{col.name}</span>
+                        <div className="flex items-center gap-1 pr-1.5 truncate">
+                          {isPk && <span className="text-[10px] text-amber-400 shrink-0">PK</span>}
+                          <span className="truncate">{col.name}</span>
                           {sortCol === col.name &&
                             (sortDir === 'ASC' ? (
-                              <ArrowUp className="w-3 h-3 text-blue-400" />
+                              <ArrowUp className="w-3 h-3 shrink-0" style={{ color: 'var(--tp-accent)' }} />
                             ) : (
-                              <ArrowDown className="w-3 h-3 text-blue-400" />
+                              <ArrowDown className="w-3 h-3 shrink-0" style={{ color: 'var(--tp-accent)' }} />
                             ))}
                         </div>
-                        <div className="text-[10px] font-normal font-mono text-[var(--tp-muted)]">
+                        <div className="text-[10px] font-normal font-mono text-[var(--tp-muted)] truncate">
                           {col.dataType}
                         </div>
+                        <div
+                          onMouseDown={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            resizingRef.current = {
+                              colName: col.name,
+                              startX: e.clientX,
+                              startWidth: curW,
+                              didDrag: false,
+                            };
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                          title="Drag to resize column"
+                          className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[var(--tp-accent)]/50"
+                        />
                       </th>
                     );
                   })}
@@ -473,19 +681,28 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
                         editingTarget.rowKey === ins.tempId &&
                         editingTarget.colIdx === ci;
                       const val = ins.values[col.name];
+                      const draftStr = val === null || val === undefined ? '' : String(val);
+                      const tm = tableMeta?.columns.find((x) => x.name === col.name);
                       return (
                         <td
                           key={ci}
-                          onDoubleClick={() =>
+                          onClick={() => {
+                            if (isEditing) return;
                             setEditingTarget({
                               kind: 'insert',
                               rowKey: ins.tempId,
                               colIdx: ci,
                               colName: col.name,
-                              draftVal: val === null || val === undefined ? '' : String(val),
-                            })
-                          }
-                          className="px-2.5 py-1 border-r border-[var(--tp-border)] max-w-xs truncate cursor-text"
+                              draftVal: draftStr,
+                              origDraftVal: draftStr,
+                              initialNull: val === null || val === undefined,
+                            });
+                          }}
+                          className={`border-r border-[var(--tp-border)] cursor-text ${
+                            isEditing
+                              ? 'px-1 py-0.5 relative z-20 overflow-visible bg-[var(--tp-bg)]/70'
+                              : 'px-2.5 py-1 truncate hover:bg-[var(--tp-bg)]/50'
+                          }`}
                         >
                           {isEditing ? (
                             <CellInlineEditor
@@ -493,12 +710,18 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
                               onChange={(v) =>
                                 setEditingTarget((p) => (p ? { ...p, draftVal: v } : null))
                               }
-                              onCommit={() => commitCellDraft(false)}
+                              onCommit={(moveDelta) => commitCellDraft(false, moveDelta)}
                               onSetNull={() => commitCellDraft(true)}
                               onCancel={() => setEditingTarget(null)}
                             />
-                          ) : val === null || val === undefined ? (
-                            <span className="italic text-[var(--tp-muted)]">NULL</span>
+                          ) : val === undefined ? (
+                            <span className="italic text-[var(--tp-muted)]">
+                              {tm?.isAutoIncrement ? 'auto' : 'default'}
+                            </span>
+                          ) : val === null ? (
+                            <span className="px-1.5 py-0.5 rounded border border-dashed border-[var(--tp-border)] text-[11px] italic text-[var(--tp-muted)]">
+                              Enter {col.name}...
+                            </span>
                           ) : (
                             String(val)
                           )}
@@ -511,13 +734,14 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
                 {rows.map((row, ri) => {
                   const isDeleted = deletedRowIndices.has(ri);
                   const rowEdits = editedCells[ri] ?? {};
+                  const placeAbove = rows.length > 3 && ri >= rows.length - 2;
                   return (
                     <tr
                       key={ri}
                       className={
                         isDeleted
                           ? 'bg-rose-500/10 line-through opacity-55'
-                          : 'hover:bg-blue-500/5'
+                          : 'hover:bg-[var(--tp-elevated)]/60'
                       }
                     >
                       <td className="px-2 py-1 border-r border-[var(--tp-border)] text-[var(--tp-muted)]">
@@ -551,35 +775,43 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
                           editingTarget?.kind === 'existing' &&
                           editingTarget.rowKey === ri &&
                           editingTarget.colIdx === ci;
+                        const draftStr =
+                          displayVal === null || displayVal === undefined
+                            ? ''
+                            : typeof displayVal === 'object'
+                              ? JSON.stringify(displayVal)
+                              : String(displayVal);
                         return (
                           <td
                             key={ci}
-                            onDoubleClick={() => {
-                              if (isView || isDeleted) return;
+                            onClick={() => {
+                              if (isView || isDeleted || isEditing) return;
                               setEditingTarget({
                                 kind: 'existing',
                                 rowKey: ri,
                                 colIdx: ci,
                                 colName: col.name,
-                                draftVal:
-                                  displayVal === null || displayVal === undefined
-                                    ? ''
-                                    : typeof displayVal === 'object'
-                                      ? JSON.stringify(displayVal)
-                                      : String(displayVal),
+                                draftVal: draftStr,
+                                origDraftVal: draftStr,
+                                initialNull: displayVal === null || displayVal === undefined,
                               });
                             }}
-                            className={`px-2.5 py-1 border-r border-[var(--tp-border)] max-w-xs truncate ${
-                              isEdited ? 'bg-amber-500/15 text-amber-300' : ''
-                            } ${!isView ? 'cursor-text' : ''}`}
+                            className={`border-r border-[var(--tp-border)] ${
+                              isEditing
+                                ? 'px-1 py-0.5 relative z-20 overflow-visible bg-[var(--tp-bg)]/80'
+                                : 'px-2.5 py-1 truncate'
+                            } ${isEdited && !isEditing ? 'bg-amber-500/15 text-amber-300' : ''} ${
+                              !isView && !isEditing ? 'cursor-text hover:bg-[var(--tp-bg)]/45' : ''
+                            }`}
                           >
                             {isEditing ? (
                               <CellInlineEditor
                                 value={editingTarget.draftVal}
+                                placeAbove={placeAbove}
                                 onChange={(v) =>
                                   setEditingTarget((p) => (p ? { ...p, draftVal: v } : null))
                                 }
-                                onCommit={() => commitCellDraft(false)}
+                                onCommit={(moveDelta) => commitCellDraft(false, moveDelta)}
                                 onSetNull={() => commitCellDraft(true)}
                                 onCancel={() => setEditingTarget(null)}
                               />
@@ -693,7 +925,7 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
               <button
                 onClick={handleApplyConfirm}
                 disabled={applying}
-                className="px-3.5 py-1.5 rounded bg-blue-500 hover:bg-blue-400 text-white font-medium inline-flex items-center gap-1"
+                className="px-3.5 py-1.5 rounded tp-accent-btn font-medium inline-flex items-center gap-1"
               >
                 {applying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Execute
@@ -702,45 +934,79 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
           </div>
         </div>
       )}
+
+      {importOpen && (
+        <ImportModal
+          defaultConnectionId={conn.id}
+          defaultSchemaName={schemaName}
+          defaultTableName={!isView ? tableName : undefined}
+          onSuccess={() => loadRows()}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
     </div>
   );
 }
 
 function CellInlineEditor({
   value,
+  placeAbove,
   onChange,
   onCommit,
   onSetNull,
   onCancel,
 }: {
   value: string;
+  placeAbove?: boolean;
   onChange: (v: string) => void;
-  onCommit: () => void;
+  onCommit: (moveDelta?: -1 | 1) => void;
   onSetNull: () => void;
   onCancel: () => void;
 }) {
   return (
-    <div className="flex items-center gap-1">
+    <div className="relative w-full" onClick={(e) => e.stopPropagation()}>
       <input
         autoFocus
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onBlur={() => onCommit()}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') onCommit();
-          if (e.key === 'Escape') onCancel();
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            onCommit();
+          } else if (e.key === 'Tab') {
+            e.preventDefault();
+            onCommit(e.shiftKey ? -1 : 1);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            onCancel();
+          }
         }}
-        className="w-full min-w-[90px] px-1.5 py-0.5 rounded bg-[var(--tp-bg)] border border-blue-500 text-xs focus:outline-none"
+        className="w-full min-w-0 box-border px-1.5 py-0.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-accent)] text-xs focus:outline-none"
       />
-      <button
-        type="button"
-        onClick={onSetNull}
-        className="px-1 py-0.5 rounded border border-[var(--tp-border)] text-[10px]"
+      <div
+        className={`absolute right-0 z-30 flex items-center gap-1 bg-[var(--tp-elevated)] border border-[var(--tp-border)] rounded px-1 py-0.5 shadow-xl ${
+          placeAbove ? 'bottom-full mb-1' : 'top-full mt-1'
+        }`}
       >
-        NULL
-      </button>
-      <button type="button" onClick={onCommit} className="p-0.5 rounded bg-blue-500 text-white">
-        <Check className="w-3 h-3" />
-      </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onSetNull}
+          className="px-1.5 py-0.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] text-[10px] hover:bg-[var(--tp-bg)]"
+        >
+          NULL
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => onCommit()}
+          className="p-0.5 rounded tp-accent-btn"
+          title="Save cell"
+        >
+          <Check className="w-3 h-3" />
+        </button>
+      </div>
     </div>
   );
 }

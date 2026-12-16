@@ -1,13 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Cpu,
   Database,
   Eye,
   FolderOpen,
   FunctionSquare,
   Network,
+  Plug,
   Plus,
   RefreshCw,
   Search,
@@ -32,9 +35,11 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
     metadataByConn,
     diagrams,
     storagePaths,
+    tcpBridges,
     setFocusedConnection,
     connectToProfile,
     refreshSchema,
+    toggleTcpBridge,
     executeSqlForConnection,
     openPanel,
     createBlankDiagram,
@@ -44,6 +49,7 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
   const [filter, setFilter] = useState('');
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [copiedBridgeId, setCopiedBridgeId] = useState<string | null>(null);
 
   const toggle = (key: string, defaultOpen = true) => {
     setExpandedKeys((prev) => {
@@ -244,28 +250,91 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
                   <EngineIcon engine={conn.engine} className="w-3.5 h-3.5 shrink-0" />
                   <span className="font-semibold truncate">{conn.name}</span>
                 </div>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleRefresh(conn.id);
-                  }}
-                  title="Refresh"
-                  className="opacity-0 group-hover:opacity-100 p-0.5 text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
-                >
-                  <RefreshCw
-                    className={`w-3 h-3 ${refreshingId === conn.id ? 'animate-spin' : ''}`}
-                  />
-                </button>
+                <div className="flex items-center gap-0.5">
+                  {(conn.engine === 'embedded_mysql' || conn.engine === 'embedded_postgres') && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleTcpBridge(conn.id, !tcpBridges[conn.id]?.running).catch(() => {});
+                      }}
+                      title={
+                        tcpBridges[conn.id]?.running
+                          ? `Stop External Backend TCP (${tcpBridges[conn.id].port})`
+                          : 'Expose TCP Port for External Backends'
+                      }
+                      className={`p-0.5 transition ${
+                        tcpBridges[conn.id]?.running
+                          ? 'text-sky-400 hover:text-rose-400'
+                          : 'opacity-0 group-hover:opacity-100 text-[var(--tp-muted)] hover:text-sky-400'
+                      }`}
+                    >
+                      <Plug className="w-3 h-3" />
+                    </button>
+                  )}
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRefresh(conn.id);
+                    }}
+                    title="Refresh"
+                    className="opacity-0 group-hover:opacity-100 p-0.5 text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${refreshingId === conn.id ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                </div>
               </div>
+
+              {tcpBridges[conn.id]?.running && (
+                <div className="mx-1.5 px-2 py-1 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] flex items-center justify-between gap-1 text-[10px] font-mono text-[var(--tp-muted)]">
+                  <span
+                    className="truncate text-sky-400"
+                    title={tcpBridges[conn.id].uri}
+                  >
+                    TCP :{tcpBridges[conn.id].port}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(tcpBridges[conn.id].uri).catch(() => {});
+                      setCopiedBridgeId(conn.id);
+                      setTimeout(() => setCopiedBridgeId(null), 1500);
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[var(--tp-text)] hover:text-sky-400 shrink-0"
+                    title={`Copy ${tcpBridges[conn.id].uri}`}
+                  >
+                    {copiedBridgeId === conn.id ? (
+                      <>
+                        <Check className="w-2.5 h-2.5 text-emerald-400" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-2.5 h-2.5" />
+                        <span>URI</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
 
               {connOpen && meta && (
                 <div className="pl-2.5 space-y-0.5">
                   {meta.schemas.map((schema) => {
-                    const sKey = `${connKey}:s:${schema.name}`;
-                    const sOpen = isExpanded(
-                      sKey,
-                      schema.name === meta.defaultSchema || meta.schemas.length === 1
+                    const defaultHasObjects = meta.schemas.some(
+                      (s) => s.name === meta.defaultSchema && (s.tables.length > 0 || s.views.length > 0)
                     );
+                    const hasAnyPopulatedSchema = meta.schemas.some(
+                      (s) => s.tables.length > 0 || s.views.length > 0
+                    );
+                    const shouldDefaultOpen =
+                      meta.schemas.length === 1 ||
+                      (schema.name === meta.defaultSchema &&
+                        (defaultHasObjects || !hasAnyPopulatedSchema)) ||
+                      (!defaultHasObjects && (schema.tables.length > 0 || schema.views.length > 0));
+                    const sKey = `${connKey}:s:${schema.name}`;
+                    const sOpen = isExpanded(sKey, shouldDefaultOpen);
 
                     const tables = schema.tables.filter((t) =>
                       t.name.toLowerCase().includes(normFilter)

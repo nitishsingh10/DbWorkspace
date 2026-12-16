@@ -74,8 +74,58 @@ export interface ConnectionProfile {
   ssl?: boolean;
   uri?: string;
   isEmbedded: boolean;
+  requirePasswordPrompt?: boolean;
+  exposeTcpPort?: boolean;
+  tcpPort?: number;
   createdAt: string;
   lastConnectedAt?: string;
+}
+
+export interface TcpBridgeStatus {
+  running: boolean;
+  connectionId: string;
+  engine: EngineKind;
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  hasPassword: boolean;
+  uri: string;
+  startedAt: string;
+}
+
+export interface DetectedDbInstance {
+  id: string;
+  engine: EngineKind;
+  label: string;
+  source: 'docker' | 'local_process' | 'port';
+  sourceDetail: string;
+  containerName?: string;
+  host: string;
+  port: number;
+  version?: string;
+  status?: string;
+  pid?: number;
+  reachable: boolean;
+}
+
+export interface ActiveServerSession {
+  id: string;
+  name: string;
+  engine: EngineKind;
+  host?: string;
+  port?: number;
+  database?: string;
+  username?: string;
+  isEmbedded: boolean;
+}
+
+export interface DiscoveryResult {
+  detected: DetectedDbInstance[];
+  activeSessions: ActiveServerSession[];
+  tcpBridges?: Record<string, TcpBridgeStatus>;
+  dockerAvailable: boolean;
+  scannedAt: string;
 }
 
 export interface ColumnMeta {
@@ -291,4 +341,5 @@ export interface WorkbenchPanelParams {
   isNewObject?: boolean;
   diagramId?: string;
   initialSql?: string;
+  initialResult?: QueryExecutionResult;
 }

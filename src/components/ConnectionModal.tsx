@@ -1,12 +1,18 @@
 import React, { useState } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
+  Eye,
+  EyeOff,
   FolderOpen,
   Link2,
   Loader2,
+  Lock,
+  Plug,
   X,
   XCircle,
 } from 'lucide-react';
@@ -91,8 +97,9 @@ function familyFromEngine(engine: EngineKind): { family: FamilyDef; mode: 'local
 interface ConnectionModalProps {
   initial?: ConnectionProfile | null;
   defaultEngine?: EngineKind;
+  prefill?: Partial<ConnectionProfile>;
   onClose: () => void;
-  onSave: (profile: ConnectionProfile, connectNow: boolean) => Promise<void>;
+  onSave: (profile: ConnectionProfile, connectNow: boolean, rawPassword?: string) => Promise<void>;
 }
 
 const COLORS = ['#3b82f6', '#38bdf8', '#22c55e', '#f59e0b', '#6366f1', '#ec4899', '#ef4444'];
@@ -100,11 +107,13 @@ const COLORS = ['#3b82f6', '#38bdf8', '#22c55e', '#f59e0b', '#6366f1', '#ec4899'
 export function ConnectionModal({
   initial,
   defaultEngine = 'embedded_mysql',
+  prefill,
   onClose,
   onSave,
 }: ConnectionModalProps) {
   const storagePaths = useWorkbenchStore((s) => s.storagePaths);
-  const resolved = familyFromEngine(initial?.engine ?? defaultEngine);
+  const seed = initial ?? prefill;
+  const resolved = familyFromEngine(seed?.engine ?? defaultEngine);
 
   const [familyKey, setFamilyKey] = useState<EngineFamilyKey>(resolved.family.key);
   const [mode, setMode] = useState<'local' | 'remote'>(resolved.mode);
@@ -122,18 +131,31 @@ export function ConnectionModal({
   const isEmbedded = caps.category === 'embedded';
   const isFileEngine = engine === 'sqlite' || engine === 'embedded_sqlite';
 
-  const [name, setName] = useState(initial?.name ?? '');
-  const [color, setColor] = useState(initial?.color ?? caps.accentColor);
-  const [host, setHost] = useState(initial?.host ?? '127.0.0.1');
+  const [name, setName] = useState(seed?.name ?? '');
+  const [color, setColor] = useState(seed?.color ?? caps.accentColor);
+  const [host, setHost] = useState(seed?.host ?? '127.0.0.1');
   const [port, setPort] = useState<string>(
-    String(initial?.port ?? selectedFamily.defaultPort ?? '')
+    String(seed?.port ?? selectedFamily.defaultPort ?? '')
   );
-  const [database, setDatabase] = useState(initial?.database ?? '');
-  const [username, setUsername] = useState(initial?.username ?? '');
-  const [password, setPassword] = useState(initial?.password ?? '');
-  const [filePath, setFilePath] = useState(initial?.filePath ?? '');
-  const [uri, setUri] = useState(initial?.uri ?? '');
-  const [ssl, setSsl] = useState(initial?.ssl ?? false);
+  const [database, setDatabase] = useState(seed?.database ?? '');
+  const [username, setUsername] = useState(seed?.username ?? '');
+  const [password, setPassword] = useState(seed?.password ?? '');
+  const [showPassword, setShowPassword] = useState(false);
+  const [requirePasswordPrompt, setRequirePasswordPrompt] = useState(
+    Boolean(seed?.requirePasswordPrompt)
+  );
+  const supportsTcpBridge =
+    engine === 'embedded_mysql' || engine === 'embedded_postgres';
+  const [exposeTcpPort, setExposeTcpPort] = useState<boolean>(
+    seed?.exposeTcpPort ?? (seed === undefined ? true : false)
+  );
+  const [tcpPort, setTcpPort] = useState<string>(
+    String(seed?.tcpPort ?? (engine === 'embedded_postgres' ? 5433 : 3307))
+  );
+  const [copiedUri, setCopiedUri] = useState(false);
+  const [filePath, setFilePath] = useState(seed?.filePath ?? '');
+  const [uri, setUri] = useState(seed?.uri ?? '');
+  const [ssl, setSsl] = useState(seed?.ssl ?? false);
 
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestConnectionResult | null>(null);
@@ -155,6 +177,8 @@ export function ConnectionModal({
         : (fam.remoteEngine ?? fam.localEngine!);
     setColor(getEngineCapabilities(nextEng).accentColor);
     setPort(fam.defaultPort ? String(fam.defaultPort) : '');
+    if (nextEng === 'embedded_mysql') setTcpPort('3307');
+    else if (nextEng === 'embedded_postgres') setTcpPort('5433');
     setTestResult(null);
     setError(null);
   };
@@ -213,7 +237,7 @@ export function ConnectionModal({
     }
   };
 
-  const buildProfile = (): ConnectionProfile => ({
+  const buildProfile = (includeRawPassword = false): ConnectionProfile => ({
     id: initial?.id ?? `conn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     name:
       name.trim() ||
@@ -225,12 +249,22 @@ export function ConnectionModal({
     database:
       database.trim() ||
       (engine === 'postgres' ? 'postgres' : engine === 'embedded_mysql' ? 'local_db' : undefined),
-    username: isEmbedded || isFileEngine ? undefined : username.trim() || undefined,
-    password: isEmbedded || isFileEngine ? undefined : password || undefined,
+    username: username.trim() || undefined,
+    password: includeRawPassword
+      ? password || undefined
+      : requirePasswordPrompt
+        ? undefined
+        : password || undefined,
     filePath: isFileEngine ? filePath.trim() || undefined : undefined,
     uri: isEmbedded || isFileEngine ? undefined : uri.trim() || undefined,
     ssl,
     isEmbedded,
+    requirePasswordPrompt: requirePasswordPrompt || undefined,
+    exposeTcpPort: supportsTcpBridge ? exposeTcpPort : undefined,
+    tcpPort:
+      supportsTcpBridge && tcpPort.trim()
+        ? Number(tcpPort.trim()) || (engine === 'embedded_postgres' ? 5433 : 3307)
+        : undefined,
     createdAt: initial?.createdAt ?? new Date().toISOString(),
     lastConnectedAt: initial?.lastConnectedAt,
   });
@@ -240,7 +274,7 @@ export function ConnectionModal({
     setTestResult(null);
     setError(null);
     try {
-      const res = await testDatabaseConnection(buildProfile());
+      const res = await testDatabaseConnection(buildProfile(true));
       setTestResult(res);
     } catch (e) {
       setTestResult({
@@ -257,7 +291,7 @@ export function ConnectionModal({
     setSaving(true);
     setError(null);
     try {
-      await onSave(buildProfile(), connectNow);
+      await onSave(buildProfile(false), connectNow, password || undefined);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -371,7 +405,7 @@ export function ConnectionModal({
                 onClick={() => setMode('local')}
                 className={`px-3 py-1 rounded text-xs font-medium transition ${
                   mode === 'local'
-                    ? 'bg-blue-500 text-white'
+                    ? 'tp-accent-btn'
                     : 'text-[var(--tp-muted)] hover:text-[var(--tp-text)]'
                 }`}
               >
@@ -382,7 +416,7 @@ export function ConnectionModal({
                 onClick={() => setMode('remote')}
                 className={`px-3 py-1 rounded text-xs font-medium transition ${
                   mode === 'remote'
-                    ? 'bg-blue-500 text-white'
+                    ? 'tp-accent-btn'
                     : 'text-[var(--tp-muted)] hover:text-[var(--tp-text)]'
                 }`}
               >
@@ -424,7 +458,7 @@ export function ConnectionModal({
             </div>
           </div>
 
-          {/* Inbuilt Local Storage Info & Database Name */}
+          {/* Inbuilt Local Storage Info, Database Name & Credentials */}
           {isEmbedded && (
             <div className="space-y-3 rounded-md border border-[var(--tp-border)] bg-[var(--tp-bg)] p-3">
               {engine !== 'embedded_sqlite' && (
@@ -461,6 +495,118 @@ export function ConnectionModal({
                       <FolderOpen className="w-3.5 h-3.5" /> Browse
                     </button>
                   </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1 border-t border-[var(--tp-border)]/70">
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--tp-muted)] mb-1">
+                    Username (optional)
+                  </label>
+                  <input
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder={
+                      engine === 'embedded_postgres'
+                        ? 'postgres'
+                        : engine === 'embedded_mysql'
+                          ? 'root'
+                          : 'admin'
+                    }
+                    className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--tp-muted)] mb-1">
+                    Password (optional)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={initial?.requirePasswordPrompt ? 'Unchanged unless typed' : 'No password'}
+                      className="w-full pl-2.5 pr-8 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      title={showPassword ? 'Hide Password' : 'Show Password'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
+                    >
+                      {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-[11px] text-[var(--tp-muted)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={requirePasswordPrompt}
+                  onChange={(e) => setRequirePasswordPrompt(e.target.checked)}
+                  className="accent-blue-500"
+                />
+                <Lock className="w-3 h-3" />
+                <span>Ask for password on connect (do not store plaintext password in saved list)</span>
+              </label>
+
+              {supportsTcpBridge && (
+                <div className="pt-2 border-t border-[var(--tp-border)]/70 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-[11px] text-[var(--tp-text)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exposeTcpPort}
+                        onChange={(e) => setExposeTcpPort(e.target.checked)}
+                        className="accent-blue-500"
+                      />
+                      <Plug className="w-3 h-3" style={{ color: 'var(--tp-accent)' }} />
+                      <span>Expose local TCP port for external backends</span>
+                    </label>
+                    {exposeTcpPort && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-[var(--tp-muted)] font-mono">127.0.0.1:</span>
+                        <input
+                          type="number"
+                          min={1024}
+                          max={65535}
+                          value={tcpPort}
+                          onChange={(e) => setTcpPort(e.target.value)}
+                          className="w-20 px-2 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] font-mono text-[11px]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {exposeTcpPort && (() => {
+                    const proto = engine === 'embedded_mysql' ? 'mysql' : 'postgresql';
+                    const u = username.trim() || (engine === 'embedded_mysql' ? 'root' : 'postgres');
+                    const dbName = database.trim() || (engine === 'embedded_mysql' ? 'local_db' : 'postgres');
+                    const pNum = tcpPort.trim() || (engine === 'embedded_mysql' ? '3307' : '5433');
+                    const authStr = password
+                      ? `${encodeURIComponent(u)}:${encodeURIComponent(password)}@`
+                      : requirePasswordPrompt
+                        ? `${encodeURIComponent(u)}:<password>@`
+                        : `${encodeURIComponent(u)}@`;
+                    const previewUri = `${proto}://${authStr}127.0.0.1:${pNum}/${encodeURIComponent(dbName)}`;
+                    return (
+                      <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] font-mono text-[10px] text-[var(--tp-muted)]">
+                        <span className="truncate select-all">{previewUri}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(previewUri).catch(() => {});
+                            setCopiedUri(true);
+                            setTimeout(() => setCopiedUri(false), 1500);
+                          }}
+                          className="px-1.5 py-0.5 rounded border border-[var(--tp-border)] hover:bg-[var(--tp-elevated)] inline-flex items-center gap-1 shrink-0 text-[var(--tp-text)]"
+                        >
+                          {copiedUri ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedUri ? 'Copied' : 'Copy URI'}</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -557,12 +703,22 @@ export function ConnectionModal({
                   <label className="block text-[11px] font-medium text-[var(--tp-muted)] mb-1">
                     Password
                   </label>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)]"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full pl-2.5 pr-8 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      title={showPassword ? 'Hide Password' : 'Show Password'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
+                    >
+                      {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-[var(--tp-muted)] mb-1">
@@ -646,7 +802,7 @@ export function ConnectionModal({
               type="button"
               onClick={() => handleSubmit(true)}
               disabled={saving}
-              className="px-3.5 py-1.5 rounded bg-blue-500 hover:bg-blue-400 text-white font-medium inline-flex items-center gap-1.5"
+              className="px-3.5 py-1.5 rounded tp-accent-btn font-medium inline-flex items-center gap-1.5"
             >
               {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Connect

@@ -54,6 +54,51 @@ body,
   font-size: var(--tp-editor-size);
 }
 
+/* Native theme-aware SQL Autocomplete Popup */
+.cm-tooltip.cm-tooltip-autocomplete {
+  z-index: 9999 !important;
+  border: 1px solid var(--tp-border) !important;
+  background-color: var(--tp-elevated) !important;
+  color: var(--tp-text) !important;
+  border-radius: var(--tp-radius-sm, 6px) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35) !important;
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul {
+  max-height: 230px !important;
+  min-width: 240px;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 10px !important;
+  color: var(--tp-text) !important;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background-color: var(--tp-accent-soft) !important;
+  color: var(--tp-text) !important;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionDetail {
+  color: var(--tp-muted) !important;
+  font-size: 11px;
+  margin-left: auto;
+  font-style: normal;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionMatchedText {
+  color: var(--tp-accent) !important;
+  text-decoration: none !important;
+  font-weight: 600;
+}
+
 /* TablePlus-inspired Dockview theme */
 .dockview-theme-workbench {
   --dv-background-color: var(--tp-bg);

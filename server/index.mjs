@@ -11,15 +11,27 @@ import {
   revealInFileManager,
   writeJsonStore,
 } from './storage.mjs';
+import { discoverLocalDatabases } from './discover.mjs';
+import { saveLocalAuth, verifyOrInitLocalAuth } from './localAuth.mjs';
+import {
+  getAllTcpBridgeStatuses,
+  getExposedTcpPortsSet,
+  isTcpBridgeSupported,
+  startTcpBridge,
+  stopAllTcpBridges,
+  stopTcpBridge,
+} from './tcpServers.mjs';
 import {
   closeEmbeddedMysql,
   executeEmbeddedMysql,
   introspectEmbeddedMysql,
+  syncMysqlUserAccountIfOpen,
 } from './engines/embeddedMysql.mjs';
 import {
   closeEmbeddedPostgres,
   executeEmbeddedPostgres,
   introspectEmbeddedPostgres,
+  syncPostgresRoleIfOpen,
 } from './engines/embeddedPostgres.mjs';
 import {
   closeSqlite,
@@ -90,29 +102,61 @@ function sendJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
+function isLocalEmbeddedEngine(engine) {
+  return (
+    engine === 'embedded_mysql' ||
+    engine === 'embedded_postgres' ||
+    engine === 'embedded_sqlite' ||
+    engine === 'embedded_duckdb' ||
+    engine === 'embedded_document' ||
+    engine === 'embedded_kv'
+  );
+}
+
 async function connectByProfile(profile) {
-  activeProfiles.set(profile.id, profile);
   console.log(`[Engine] Connecting "${profile.name}" (${profile.engine})...`);
+  if (isLocalEmbeddedEngine(profile.engine)) {
+    verifyOrInitLocalAuth(profile, 'connect');
+  }
+  let meta;
   switch (profile.engine) {
     case 'embedded_mysql':
-      return introspectEmbeddedMysql(profile);
+      meta = await introspectEmbeddedMysql(profile);
+      break;
     case 'embedded_postgres':
-      return introspectEmbeddedPostgres(profile);
+      meta = await introspectEmbeddedPostgres(profile);
+      break;
     case 'embedded_sqlite':
     case 'sqlite':
-      return introspectSqlite(profile);
+      meta = await introspectSqlite(profile);
+      break;
     case 'embedded_duckdb':
-      return introspectEmbeddedDuckdb(profile);
+      meta = await introspectEmbeddedDuckdb(profile);
+      break;
     case 'embedded_document':
-      return introspectEmbeddedDocument(profile.id);
+      meta = await introspectEmbeddedDocument(profile.id);
+      break;
     case 'embedded_kv':
-      return introspectEmbeddedKv(profile.id);
+      meta = await introspectEmbeddedKv(profile.id);
+      break;
     default:
-      return connectExternal(profile);
+      meta = await connectExternal(profile);
+      break;
   }
+  activeProfiles.set(profile.id, profile);
+  if (isTcpBridgeSupported(profile.engine) && profile.exposeTcpPort) {
+    try {
+      const bridge = await startTcpBridge(profile);
+      console.log(`[TCP Bridge] Exposing "${profile.name}" on ${bridge.host}:${bridge.port}`);
+    } catch (err) {
+      console.warn(`[TCP Bridge] Could not bind port for "${profile.name}": ${err?.message || err}`);
+    }
+  }
+  return meta;
 }
 
 async function disconnectById(connectionId) {
+  await stopTcpBridge(connectionId).catch(() => {});
   const p = activeProfiles.get(connectionId);
   activeProfiles.delete(connectionId);
   if (!p) return;
@@ -154,10 +198,10 @@ async function introspectByProfile(profile, targetDb) {
   }
 }
 
-async function executeByProfile(profile, sql) {
+async function executeByProfile(profile, sql, targetSchema) {
   switch (profile.engine) {
     case 'embedded_mysql':
-      return executeEmbeddedMysql(profile, sql);
+      return executeEmbeddedMysql(profile, sql, targetSchema);
     case 'embedded_postgres':
       return executeEmbeddedPostgres(profile, sql);
     case 'embedded_sqlite':
@@ -176,16 +220,11 @@ async function executeByProfile(profile, sql) {
 
 async function testByProfile(profile) {
   const start = performance.now();
-  if (
-    profile.engine === 'embedded_mysql' ||
-    profile.engine === 'embedded_postgres' ||
-    profile.engine === 'embedded_sqlite' ||
-    profile.engine === 'sqlite' ||
-    profile.engine === 'embedded_duckdb' ||
-    profile.engine === 'embedded_document' ||
-    profile.engine === 'embedded_kv'
-  ) {
+  if (isLocalEmbeddedEngine(profile.engine) || profile.engine === 'sqlite') {
     try {
+      if (isLocalEmbeddedEngine(profile.engine)) {
+        verifyOrInitLocalAuth(profile, 'test');
+      }
       const meta = await introspectByProfile(profile);
       return {
         ok: true,
@@ -228,7 +267,22 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, pid: process.pid, dataDir: DATA_DIR, embeddedDbDir: EMBEDDED_DB_DIR });
+      return sendJson(res, 200, {
+        ok: true,
+        pid: process.pid,
+        dataDir: DATA_DIR,
+        embeddedDbDir: EMBEDDED_DB_DIR,
+        activeConnectionIds: Array.from(activeProfiles.keys()),
+        tcpBridges: getAllTcpBridgeStatuses(),
+      });
+    }
+
+    if (url.pathname === '/api/discover') {
+      const result = await discoverLocalDatabases(activeProfiles, getExposedTcpPortsSet());
+      return sendJson(res, 200, {
+        ...result,
+        tcpBridges: getAllTcpBridgeStatuses(),
+      });
     }
 
     if (url.pathname === '/api/storage-info') {
@@ -267,6 +321,40 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (url.pathname === '/api/db/update-local-auth' && req.method === 'POST') {
+      const body = await readBody(req);
+      const profile = body.profile;
+      if (!profile?.id) throw new Error('Connection profile missing');
+      saveLocalAuth(profile.id, profile.username, profile.password);
+      if (profile.engine === 'embedded_mysql') {
+        await syncMysqlUserAccountIfOpen(profile);
+      } else if (profile.engine === 'embedded_postgres') {
+        await syncPostgresRoleIfOpen(profile);
+      }
+      if (activeProfiles.has(profile.id)) {
+        activeProfiles.set(profile.id, profile);
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === '/api/db/tcp-status') {
+      return sendJson(res, 200, { bridges: getAllTcpBridgeStatuses() });
+    }
+
+    if (url.pathname === '/api/db/tcp-start' && req.method === 'POST') {
+      const body = await readBody(req);
+      const profile = body.profile || getProfileFromStore(body.connectionId);
+      if (!profile) throw new Error('Connection profile not found');
+      const status = await startTcpBridge(profile);
+      return sendJson(res, 200, status);
+    }
+
+    if (url.pathname === '/api/db/tcp-stop' && req.method === 'POST') {
+      const body = await readBody(req);
+      const stopped = await stopTcpBridge(body.connectionId);
+      return sendJson(res, 200, { ok: stopped });
+    }
+
     if (url.pathname === '/api/db/test' && req.method === 'POST') {
       const body = await readBody(req);
       const resObj = await testByProfile(body.profile);
@@ -285,7 +373,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const profile = body.profile || getProfileFromStore(body.connectionId);
       if (!profile) throw new Error('Connection profile not found');
-      const result = await executeByProfile(profile, body.sql);
+      const result = await executeByProfile(profile, body.sql, body.targetSchema);
       return sendJson(res, 200, result);
     }
 
@@ -369,3 +457,11 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`[OmniWorkbench Engine] Listening on http://127.0.0.1:${PORT}`);
   console.log(`[OmniWorkbench Storage] Data directory: ${EMBEDDED_DB_DIR}`);
 });
+
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, async () => {
+    await stopAllTcpBridges().catch(() => {});
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 500);
+  });
+}

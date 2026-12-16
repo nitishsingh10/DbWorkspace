@@ -123,9 +123,14 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
   }, [isNew, existingTable, draft, conn.engine]);
 
   const addColumn = () => {
+    const defaultTextType =
+      typeSuggestions.find((t) => /^VARCHAR/i.test(t)) ||
+      typeSuggestions.find((t) => /^(TEXT|STRING|NVARCHAR)/i.test(t)) ||
+      typeSuggestions[0] ||
+      'TEXT';
     const col: ColumnMeta = {
       name: `col_${draft.columns.length + 1}`,
-      dataType: typeSuggestions[0] || 'TEXT',
+      dataType: draft.columns.length === 0 ? typeSuggestions[0] || 'INT' : defaultTextType,
       nullable: true,
       isPrimaryKey: false,
       isUnique: false,

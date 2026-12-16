@@ -61,12 +61,18 @@ export function TopToolbar({
     if (!activeConnectionIds.includes(targetConn.id)) {
       await connectToProfile(targetConn.id);
     }
-    const meta = metadataByConn[targetConn.id];
+    const latestMeta = useWorkbenchStore.getState().metadataByConn[targetConn.id];
+    const targetSchema =
+      latestMeta?.schemas.find(
+        (s) => s.name === latestMeta.defaultSchema && (s.tables.length > 0 || s.views.length > 0)
+      )?.name ||
+      latestMeta?.schemas.find((s) => s.tables.length > 0 || s.views.length > 0)?.name ||
+      latestMeta?.defaultSchema;
     openPanel({
       kind: 'query',
       title: `SQL — ${targetConn.name}`,
       connectionId: targetConn.id,
-      schema: meta?.defaultSchema,
+      schema: targetSchema,
     });
   };
 

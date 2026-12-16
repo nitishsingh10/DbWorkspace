@@ -66,10 +66,12 @@ export function deleteEmbeddedFiles(connectionId) {
     path.join(EMBEDDED_DB_DIR, `${safeId}.sqlite-wal`),
     path.join(EMBEDDED_DB_DIR, `${safeId}.sqlite-shm`),
     path.join(EMBEDDED_DB_DIR, `${safeId}.mysql.gz`),
+    path.join(EMBEDDED_DB_DIR, `${safeId}.mysql-state.json`),
     path.join(EMBEDDED_DB_DIR, `${safeId}.duckdb`),
     path.join(EMBEDDED_DB_DIR, `${safeId}.duckdb.wal`),
     path.join(EMBEDDED_DB_DIR, `docdb_${safeId}.json`),
     path.join(EMBEDDED_DB_DIR, `kvdb_${safeId}.json`),
+    path.join(EMBEDDED_DB_DIR, `${safeId}.auth.json`),
     path.join(EMBEDDED_DB_DIR, `pg_${safeId}`),
   ];
   for (const t of targets) {

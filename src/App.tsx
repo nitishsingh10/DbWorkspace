@@ -30,6 +30,7 @@ export function App() {
     open: boolean;
     initial?: ConnectionProfile | null;
     defaultEngine?: EngineKind;
+    prefill?: Partial<ConnectionProfile>;
   }>({ open: false });
   const [importOpen, setImportOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
@@ -110,8 +111,12 @@ export function App() {
         {activeView === 'home' ? (
           <div className="flex-1 min-h-0">
             <ConnectionsHome
-              onNewConnection={(eng) =>
-                setConnModalState({ open: true, defaultEngine: eng || 'embedded_mysql' })
+              onNewConnection={(eng, prefill) =>
+                setConnModalState({
+                  open: true,
+                  defaultEngine: eng || 'embedded_mysql',
+                  prefill,
+                })
               }
               onEditConnection={(profile) =>
                 setConnModalState({ open: true, initial: profile })
@@ -138,11 +143,17 @@ export function App() {
         <ConnectionModal
           initial={connModalState.initial}
           defaultEngine={connModalState.defaultEngine}
+          prefill={connModalState.prefill}
           onClose={() => setConnModalState({ open: false })}
-          onSave={async (profile, connectNow) => {
-            await saveConnection(profile);
+          onSave={async (profile, connectNow, rawPassword) => {
+            await saveConnection(profile, rawPassword);
             if (connectNow) {
-              await connectToProfile(profile.id);
+              await connectToProfile(
+                profile.id,
+                rawPassword !== undefined
+                  ? { username: profile.username, password: rawPassword }
+                  : undefined
+              );
             }
           }}
         />

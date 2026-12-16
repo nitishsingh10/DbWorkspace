@@ -5,12 +5,14 @@ import {
   ActionLogItem,
   ConnectionProfile,
   DatabaseMetadata,
+  DiscoveryResult,
   EngineKind,
   ErDiagram,
   QueryExecutionResult,
   QueryHistoryItem,
   SavedQuery,
   StoragePathsInfo,
+  TcpBridgeStatus,
   ThemeAppearance,
   WorkbenchPanelParams,
   WorkbenchThemeConfig,
@@ -26,11 +28,15 @@ import {
   cleanupEmbeddedStorage,
   connectDatabase,
   disconnectDatabase,
+  discoverLocalDatabases,
   executeDatabaseQuery,
   getStoragePaths,
   introspectDatabase,
   isPopoutWindow,
+  startLocalTcpBridge,
   startMainWindowEngineRpcHost,
+  stopLocalTcpBridge,
+  updateLocalDatabaseAuth,
 } from '../engines/engineService';
 import { isTauriEnv, readStore, writeStore } from '../engines/storageBridge';
 
@@ -42,6 +48,9 @@ interface WorkbenchState {
   updateInfo: UpdateCheckOutcome | null;
   activeView: 'home' | 'workspace';
   storagePaths: StoragePathsInfo | null;
+  discovery: DiscoveryResult | null;
+  scanningDiscovery: boolean;
+  tcpBridges: Record<string, TcpBridgeStatus>;
   connections: ConnectionProfile[];
   activeConnectionIds: string[];
   focusedConnectionId: string | null;
@@ -67,15 +76,21 @@ interface WorkbenchState {
   setBottomDrawer: (open: boolean, tab?: 'output' | 'history') => void;
   setFocusedConnection: (id: string | null) => void;
 
-  saveConnection: (profile: ConnectionProfile) => Promise<void>;
+  saveConnection: (profile: ConnectionProfile, rawPasswordForAuth?: string) => Promise<void>;
   deleteConnection: (id: string) => Promise<void>;
-  connectToProfile: (id: string) => Promise<DatabaseMetadata>;
+  refreshDiscovery: () => Promise<void>;
+  toggleTcpBridge: (id: string, enable: boolean) => Promise<TcpBridgeStatus | null>;
+  connectToProfile: (
+    id: string,
+    credentialOverride?: { username?: string; password?: string }
+  ) => Promise<DatabaseMetadata>;
   disconnectProfile: (id: string) => Promise<void>;
   refreshSchema: (id: string) => Promise<DatabaseMetadata | undefined>;
   executeSqlForConnection: (
     connectionId: string,
     sql: string,
-    actionLabel?: string
+    actionLabel?: string,
+    targetSchema?: string
   ) => Promise<QueryExecutionResult>;
 
   saveDiagram: (diagram: ErDiagram) => Promise<void>;
@@ -118,6 +133,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     updateInfo: null,
     activeView: 'home',
     storagePaths: null,
+    discovery: null,
+    scanningDiscovery: false,
+    tcpBridges: {},
     connections: [],
     activeConnectionIds: [],
     focusedConnectionId: null,
@@ -178,6 +196,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           .catch(() => {});
       }
 
+      if (!isPopoutWindow()) {
+        get().refreshDiscovery().catch(() => {});
+      }
+
       if (isPopoutWindow()) {
         const panelId = new URLSearchParams(window.location.search).get('popout');
         if (panelId) {
@@ -222,13 +244,90 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       })),
     setFocusedConnection: (focusedConnectionId) => set({ focusedConnectionId }),
 
-    saveConnection: async (profile) => {
+    refreshDiscovery: async () => {
+      set({ scanningDiscovery: true });
+      try {
+        const res = await discoverLocalDatabases();
+        const activeFromEngine = (res.activeSessions || []).map((s) => s.id);
+        const curConns = get().connections;
+        const validActive = activeFromEngine.filter((id) =>
+          curConns.some((c) => c.id === id)
+        );
+        const curMeta = get().metadataByConn;
+        set((s) => ({
+          discovery: res,
+          tcpBridges: res.tcpBridges ?? s.tcpBridges,
+          activeConnectionIds:
+            validActive.length > 0
+              ? Array.from(new Set([...s.activeConnectionIds, ...validActive]))
+              : s.activeConnectionIds,
+        }));
+        for (const id of validActive) {
+          if (!curMeta[id]) {
+            get().refreshSchema(id).catch(() => {});
+          }
+        }
+      } catch {
+        // engine server may be offline in pure static preview
+      } finally {
+        set({ scanningDiscovery: false });
+      }
+    },
+
+    saveConnection: async (profile, rawPasswordForAuth) => {
       const exists = get().connections.some((c) => c.id === profile.id);
       const next = exists
         ? get().connections.map((c) => (c.id === profile.id ? profile : c))
         : [profile, ...get().connections];
       set({ connections: next });
       await writeStore('connections', next);
+      if (profile.isEmbedded) {
+        const authPassword = rawPasswordForAuth !== undefined ? rawPasswordForAuth : profile.password;
+        if (exists || profile.username?.trim() || authPassword) {
+          await updateLocalDatabaseAuth({
+            ...profile,
+            password: authPassword,
+          }).catch(() => {});
+        }
+        const isActiveConn = get().activeConnectionIds.includes(profile.id);
+        const isTcpCapable =
+          profile.engine === 'embedded_mysql' || profile.engine === 'embedded_postgres';
+        if (isTcpCapable && profile.exposeTcpPort && (isActiveConn || get().tcpBridges[profile.id])) {
+          const bridge = await startLocalTcpBridge({
+            ...profile,
+            password: authPassword,
+          }).catch(() => null);
+          if (bridge) {
+            set((s) => ({ tcpBridges: { ...s.tcpBridges, [profile.id]: bridge } }));
+          }
+        } else if (isTcpCapable && !profile.exposeTcpPort && get().tcpBridges[profile.id]) {
+          await stopLocalTcpBridge(profile.id);
+          set((s) => {
+            const nextMap = { ...s.tcpBridges };
+            delete nextMap[profile.id];
+            return { tcpBridges: nextMap };
+          });
+        }
+      }
+    },
+
+    toggleTcpBridge: async (id, enable) => {
+      const profile = get().connections.find((c) => c.id === id);
+      if (!profile) return null;
+      if (enable) {
+        const status = await startLocalTcpBridge(profile);
+        set((s) => ({ tcpBridges: { ...s.tcpBridges, [id]: status } }));
+        get().refreshDiscovery().catch(() => {});
+        return status;
+      }
+      await stopLocalTcpBridge(id);
+      set((s) => {
+        const nextMap = { ...s.tcpBridges };
+        delete nextMap[id];
+        return { tcpBridges: nextMap };
+      });
+      get().refreshDiscovery().catch(() => {});
+      return null;
     },
 
     deleteConnection: async (id) => {
@@ -241,26 +340,38 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       const activeIds = get().activeConnectionIds.filter((x) => x !== id);
       const meta = { ...get().metadataByConn };
       delete meta[id];
+      const nextBridges = { ...get().tcpBridges };
+      delete nextBridges[id];
       set({
         connections: next,
         activeConnectionIds: activeIds,
         metadataByConn: meta,
+        tcpBridges: nextBridges,
         focusedConnectionId:
           get().focusedConnectionId === id
             ? (activeIds[0] ?? next[0]?.id ?? null)
             : get().focusedConnectionId,
       });
       await writeStore('connections', next);
+      get().refreshDiscovery().catch(() => {});
     },
 
-    connectToProfile: async (id) => {
+    connectToProfile: async (id, credentialOverride) => {
       const profile = get().connections.find((c) => c.id === id);
       if (!profile) throw new Error('Connection profile not found');
+
+      const effectiveProfile: ConnectionProfile = credentialOverride
+        ? {
+            ...profile,
+            username: credentialOverride.username ?? profile.username,
+            password: credentialOverride.password ?? profile.password,
+          }
+        : profile;
 
       set((s) => ({ connectingIds: { ...s.connectingIds, [id]: true } }));
       const start = performance.now();
       try {
-        const meta = await connectDatabase(profile);
+        const meta = await connectDatabase(effectiveProfile);
         const now = new Date().toISOString();
         const updatedConnections = get().connections.map((c) =>
           c.id === id ? { ...c, lastConnectedAt: now } : c
@@ -286,6 +397,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           details: meta.serverVersion,
         });
 
+        get().refreshDiscovery().catch(() => {});
         return meta;
       } catch (err) {
         set((s) => ({ connectingIds: { ...s.connectingIds, [id]: false } }));
@@ -309,14 +421,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set((s) => {
         const nextMeta = { ...s.metadataByConn };
         delete nextMeta[id];
+        const nextBridges = { ...s.tcpBridges };
+        delete nextBridges[id];
         const nextActive = s.activeConnectionIds.filter((x) => x !== id);
         return {
           activeConnectionIds: nextActive,
           metadataByConn: nextMeta,
+          tcpBridges: nextBridges,
           focusedConnectionId:
             s.focusedConnectionId === id ? (nextActive[0] ?? null) : s.focusedConnectionId,
         };
       });
+      get().refreshDiscovery().catch(() => {});
     },
 
     refreshSchema: async (id) => {
@@ -329,7 +445,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       return meta;
     },
 
-    executeSqlForConnection: async (connectionId, sql, actionLabel = 'Execute') => {
+    executeSqlForConnection: async (
+      connectionId,
+      sql,
+      actionLabel = 'Execute',
+      targetSchema
+    ) => {
       const profile = get().connections.find((c) => c.id === connectionId);
       if (!profile) throw new Error('Connection not found');
 
@@ -339,7 +460,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
       const start = performance.now();
       try {
-        const res = await executeDatabaseQuery(profile, sql);
+        const res = await executeDatabaseQuery(profile, sql, targetSchema);
         const totalRows = res.resultSets.reduce(
           (acc, rs) => acc + (rs.rows.length || rs.affectedRows || 0),
           0
@@ -369,7 +490,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           details: res.messages.join(' | ') || 'OK',
         });
 
-        if (/\b(CREATE|ALTER|DROP|RENAME|TRUNCATE|createCollection)\b/i.test(sql)) {
+        if (/\b(CREATE|ALTER|DROP|RENAME|TRUNCATE|USE|createCollection)\b/i.test(sql)) {
           await get().refreshSchema(connectionId).catch(() => {});
           STATE_SYNC_CHANNEL?.postMessage({ type: 'REFRESH_SCHEMA', connectionId });
         }

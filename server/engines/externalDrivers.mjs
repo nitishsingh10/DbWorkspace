@@ -4,6 +4,7 @@ import { MongoClient, ObjectId } from 'mongodb';
 import mssql from 'mssql';
 import Redis from 'ioredis';
 import { splitSqlStatements } from '../sqlSplit.mjs';
+import { formatMysqlFieldType, formatPgTypeOid } from '../typeNames.mjs';
 
 const pools = new Map();
 
@@ -224,7 +225,7 @@ async function executeMysql(session, sql) {
     if (Array.isArray(fields) && fields.length > 0 && Array.isArray(rowsOrHeader)) {
       const columns = fields.map((f) => ({
         name: f.name,
-        dataType: String(f.columnType ?? 'TEXT'),
+        dataType: formatMysqlFieldType(f.columnType, f.encoding),
         tableName: f.table || null,
       }));
       const rows = rowsOrHeader.map((r) => r.map(normalizeVal));
@@ -384,7 +385,7 @@ async function executePostgres(session, sql) {
     const dur = Math.round(performance.now() - stStart);
     const items = Array.isArray(res) ? res : [res];
     for (const r of items) {
-      const columns = (r.fields ?? []).map((f) => ({ name: f.name, dataType: `oid(${f.dataTypeID})`, tableName: null }));
+      const columns = (r.fields ?? []).map((f) => ({ name: f.name, dataType: formatPgTypeOid(f.dataTypeID), tableName: null }));
       const rows = (r.rows ?? []).map((row) => row.map(normalizeVal));
       const affected = Number(r.rowCount ?? 0);
       if (columns.length > 0) messages.push(`Returned ${rows.length} row(s) in ${dur} ms`);

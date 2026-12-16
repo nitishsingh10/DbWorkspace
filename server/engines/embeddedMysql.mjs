@@ -3,6 +3,7 @@ import path from 'node:path';
 import { MySQL } from 'mysql-wasm';
 import { EMBEDDED_DB_DIR, ensureStorageDirs } from '../storage.mjs';
 import { splitSqlStatements } from '../sqlSplit.mjs';
+import { formatMysqlFieldType } from '../typeNames.mjs';
 
 const sessions = new Map();
 
@@ -32,6 +33,49 @@ function enqueue(session, fn) {
   return next;
 }
 
+function escMysqlStr(val) {
+  return String(val ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'");
+}
+
+async function applyMysqlUserAccount(db, username, password) {
+  const user = (username || '').trim();
+  const pass = typeof password === 'string' ? password : '';
+  if (!user && !pass) return;
+  const targetUser = user || 'root';
+  const escUser = escMysqlStr(targetUser);
+  const escPass = escMysqlStr(pass);
+  try {
+    if (pass) {
+      await db.exec(
+        `CREATE USER IF NOT EXISTS '${escUser}'@'%' IDENTIFIED BY '${escPass}';
+         ALTER USER '${escUser}'@'%' IDENTIFIED BY '${escPass}';
+         GRANT ALL PRIVILEGES ON *.* TO '${escUser}'@'%' WITH GRANT OPTION;`
+      );
+      if (targetUser === 'root') {
+        await db.exec(`ALTER USER 'root'@'localhost' IDENTIFIED BY '${escPass}';`).catch(() => {});
+      }
+    } else {
+      await db.exec(
+        `CREATE USER IF NOT EXISTS '${escUser}'@'%';
+         GRANT ALL PRIVILEGES ON *.* TO '${escUser}'@'%' WITH GRANT OPTION;`
+      );
+    }
+  } catch {
+    // non-fatal if account syntax is unsupported in older snapshots
+  }
+}
+
+export async function syncMysqlUserAccountIfOpen(profile) {
+  const s = sessions.get(profile.id);
+  if (!s) return;
+  await enqueue(s, async () => {
+    await applyMysqlUserAccount(s.db, profile.username, profile.password);
+    await saveSnapshot(s.db, s.snapshotPath).catch(() => {});
+  });
+}
+
 export async function getOrCreateEmbeddedMysql(profile) {
   const existing = sessions.get(profile.id);
   if (existing) return existing;
@@ -39,22 +83,68 @@ export async function getOrCreateEmbeddedMysql(profile) {
   ensureStorageDirs();
   const safeId = profile.id.replace(/[^a-zA-Z0-9_-]/g, '');
   const snapshotPath = path.join(EMBEDDED_DB_DIR, `${safeId}.mysql.gz`);
+  const statePath = path.join(EMBEDDED_DB_DIR, `${safeId}.mysql-state.json`);
   const existingBytes = fs.existsSync(snapshotPath)
     ? new Uint8Array(fs.readFileSync(snapshotPath))
     : undefined;
 
-  const targetDb = (profile.database || 'local_db').replace(/[^a-zA-Z0-9_]/g, '_') || 'local_db';
+  const fallbackDb = (profile.database || 'local_db').replace(/[^a-zA-Z0-9_]/g, '_') || 'local_db';
   const db = await MySQL.create(existingBytes ? { load: existingBytes } : {});
-  await db.exec(`CREATE DATABASE IF NOT EXISTS \`${targetDb}\`; USE \`${targetDb}\`;`);
+  await db.exec(`CREATE DATABASE IF NOT EXISTS \`${fallbackDb}\`; USE \`${fallbackDb}\`;`);
+
+  let activeDb = fallbackDb;
+  try {
+    if (fs.existsSync(statePath)) {
+      const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+      const savedDb = String(saved?.currentDb || '').replace(/[^a-zA-Z0-9_]/g, '_');
+      if (savedDb) {
+        const chk = await db.query(
+          'SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?',
+          [savedDb]
+        );
+        if (chk.rows.length > 0) activeDb = savedDb;
+      }
+    }
+    // If default database is empty while another user database (e.g. FreshMart) has tables, switch to it
+    const curCountRes = await db.query(
+      'SELECT COUNT(*) AS cnt FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?',
+      [activeDb]
+    );
+    const curCount = Number(curCountRes.rows[0]?.cnt ?? 0);
+    if (curCount === 0) {
+      const popRes = await db.query(
+        `SELECT TABLE_SCHEMA FROM information_schema.TABLES
+         WHERE TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys', 'test')
+         GROUP BY TABLE_SCHEMA ORDER BY COUNT(*) DESC, TABLE_SCHEMA ASC LIMIT 1`
+      );
+      const populatedDb = popRes.rows[0]?.TABLE_SCHEMA;
+      if (populatedDb) activeDb = String(populatedDb);
+    }
+    if (activeDb !== fallbackDb) {
+      await db.exec(`USE \`${activeDb}\`;`);
+    }
+  } catch {
+    activeDb = fallbackDb;
+  }
+
+  if (profile.username?.trim() || profile.password) {
+    await applyMysqlUserAccount(db, profile.username, profile.password);
+  }
 
   const session = {
     db,
     snapshotPath,
-    defaultDb: targetDb,
+    statePath,
+    defaultDb: activeDb,
     queue: Promise.resolve(),
   };
   sessions.set(profile.id, session);
   return session;
+}
+
+export async function withEmbeddedMysqlSession(profile, fn) {
+  const s = await getOrCreateEmbeddedMysql(profile);
+  return enqueue(s, () => fn(s, { saveSnapshot: () => saveSnapshot(s.db, s.snapshotPath) }));
 }
 
 export async function closeEmbeddedMysql(connectionId) {
@@ -282,10 +372,26 @@ export async function introspectEmbeddedMysql(profile) {
   });
 }
 
-export async function executeEmbeddedMysql(profile, sql) {
+export async function executeEmbeddedMysql(profile, sql, targetSchema) {
   const s = await getOrCreateEmbeddedMysql(profile);
   return enqueue(s, async () => {
     const totalStart = performance.now();
+    if (
+      targetSchema &&
+      !/^\s*(?:--[^\n]*\n|\s)*(?:USE|CREATE\s+DATABASE|DROP\s+DATABASE)\b/i.test(sql)
+    ) {
+      const safeTarget = String(targetSchema).replace(/[^a-zA-Z0-9_]/g, '_');
+      if (safeTarget && safeTarget !== s.defaultDb) {
+        await s.db.query(`USE \`${safeTarget}\``).catch(() => {});
+        s.defaultDb = safeTarget;
+        try {
+          fs.writeFileSync(s.statePath, JSON.stringify({ currentDb: safeTarget }), 'utf8');
+        } catch {
+          // non-fatal
+        }
+      }
+    }
+
     const statements = splitSqlStatements(sql);
     const resultSets = [];
     const messages = [];
@@ -296,13 +402,23 @@ export async function executeEmbeddedMysql(profile, sql) {
       const res = await s.db.query(stmt, undefined, { rowMode: 'array' });
       const dur = Math.round(performance.now() - stStart);
 
+      const useMatch = /^\s*USE\s+`?([a-zA-Z0-9_]+)`?/i.exec(stmt);
+      if (useMatch) {
+        s.defaultDb = useMatch[1];
+        try {
+          fs.writeFileSync(s.statePath, JSON.stringify({ currentDb: s.defaultDb }), 'utf8');
+        } catch {
+          // non-fatal
+        }
+      }
+
       if (/^\s*(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|TRUNCATE|RENAME|REPLACE|CALL)\b/i.test(stmt)) {
         mutated = true;
       }
 
       const columns = (res.fields ?? []).map((f) => ({
         name: f.name,
-        dataType: String(f.type ?? 'TEXT'),
+        dataType: formatMysqlFieldType(f.type, f.charset),
         tableName: null,
       }));
       const rows = Array.isArray(res.rows)

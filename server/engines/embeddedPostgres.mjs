@@ -3,30 +3,9 @@ import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { EMBEDDED_DB_DIR, ensureStorageDirs } from '../storage.mjs';
 import { splitSqlStatements } from '../sqlSplit.mjs';
+import { formatPgTypeOid } from '../typeNames.mjs';
 
 const sessions = new Map();
-
-const PG_OID_MAP = {
-  16: 'bool',
-  17: 'bytea',
-  20: 'int8',
-  21: 'int2',
-  23: 'int4',
-  25: 'text',
-  26: 'oid',
-  114: 'json',
-  700: 'float4',
-  701: 'float8',
-  1042: 'bpchar',
-  1043: 'varchar',
-  1082: 'date',
-  1083: 'time',
-  1114: 'timestamp',
-  1184: 'timestamptz',
-  1700: 'numeric',
-  2950: 'uuid',
-  3802: 'jsonb',
-};
 
 function normalizeCell(val) {
   if (val instanceof Date) return val.toISOString();
@@ -43,6 +22,45 @@ function enqueue(session, fn) {
   return next;
 }
 
+function escPgIdent(name) {
+  return `"${String(name || '').replace(/"/g, '""')}"`;
+}
+
+function escPgLiteral(val) {
+  return `'${String(val ?? '').replace(/'/g, "''")}'`;
+}
+
+async function applyPostgresRole(db, username, password) {
+  const user = (username || '').trim();
+  const pass = typeof password === 'string' ? password : '';
+  if (!user && !pass) return;
+  const roleName = user || 'postgres';
+  const ident = escPgIdent(roleName);
+  const pwdClause = pass ? `PASSWORD ${escPgLiteral(pass)}` : '';
+  try {
+    await db.exec(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ${escPgLiteral(roleName)}) THEN
+          CREATE ROLE ${ident} WITH LOGIN SUPERUSER ${pwdClause};
+        ${pass ? `ELSE\n          ALTER ROLE ${ident} WITH ${pwdClause};` : ''}
+        END IF;
+      END
+      $$;
+    `);
+  } catch {
+    // non-fatal role sync
+  }
+}
+
+export async function syncPostgresRoleIfOpen(profile) {
+  const s = sessions.get(profile.id);
+  if (!s) return;
+  await enqueue(s, async () => {
+    await applyPostgresRole(s.db, profile.username, profile.password);
+  });
+}
+
 export async function getOrCreateEmbeddedPostgres(profile) {
   const existing = sessions.get(profile.id);
   if (existing) return existing;
@@ -54,10 +72,18 @@ export async function getOrCreateEmbeddedPostgres(profile) {
 
   const db = new PGlite(dataDir);
   await db.waitReady;
+  if (profile.username?.trim() || profile.password) {
+    await applyPostgresRole(db, profile.username, profile.password);
+  }
 
   const session = { db, dataDir, queue: Promise.resolve() };
   sessions.set(profile.id, session);
   return session;
+}
+
+export async function withEmbeddedPostgresSession(profile, fn) {
+  const s = await getOrCreateEmbeddedPostgres(profile);
+  return enqueue(s, () => fn(s));
 }
 
 export async function closeEmbeddedPostgres(connectionId) {
@@ -348,7 +374,7 @@ export async function executeEmbeddedPostgres(profile, sql) {
       for (const res of resList) {
         const columns = (res.fields ?? []).map((f) => ({
           name: f.name,
-          dataType: PG_OID_MAP[f.dataTypeID] ?? `oid(${f.dataTypeID})`,
+          dataType: formatPgTypeOid(f.dataTypeID),
           tableName: null,
         }));
         const rows = (res.rows ?? []).map((row) => row.map(normalizeCell));

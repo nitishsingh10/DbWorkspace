@@ -1,15 +1,16 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import {
   MSSQL,
   MySQL,
   PostgreSQL,
+  SQLDialect,
   SQLite,
   StandardSQL,
   sql as cmSql,
 } from '@codemirror/lang-sql';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { keymap } from '@codemirror/view';
+import { keymap, tooltips } from '@codemirror/view';
 import { format as formatSql } from 'sql-formatter';
 import { open as openFileDialog, save as saveFileDialog } from '@tauri-apps/plugin-dialog';
 import { invoke } from '@tauri-apps/api/core';
@@ -30,6 +31,11 @@ import {
 import { useWorkbenchStore } from '../../store/useWorkbenchStore';
 import { getEngineCapabilities, sqlLiteral } from '../../engines/sqlDialect';
 import { isTauriEnv } from '../../engines/storageBridge';
+import {
+  createDocumentCompletionSource,
+  createKvCompletionSource,
+  createSqlContextCompletionSource,
+} from '../../utils/sqlAutocomplete';
 import { QueryExecutionResult, ResultSet, WorkbenchPanelParams } from '../../types/workbench';
 import { EngineIcon } from '../EngineBadge';
 
@@ -37,11 +43,13 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
   const {
     theme,
     connections,
+    activeConnectionIds,
     metadataByConn,
     savedQueries,
     executeSqlForConnection,
     saveQueryBookmark,
     connectToProfile,
+    refreshSchema,
   } = useWorkbenchStore();
 
   const [connectionId, setConnectionId] = useState(
@@ -50,6 +58,27 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
   const activeConn = connections.find((c) => c.id === connectionId) ?? connections[0];
   const caps = activeConn ? getEngineCapabilities(activeConn.engine) : null;
   const meta = activeConn ? metadataByConn[activeConn.id] : undefined;
+
+  const preferredSchemaFromMeta = useMemo(() => {
+    if (!meta || meta.schemas.length === 0) return '';
+    return (
+      meta.schemas.find((s) => s.name === meta.defaultSchema && (s.tables.length > 0 || s.views.length > 0))?.name ||
+      meta.schemas.find((s) => s.tables.length > 0 || s.views.length > 0)?.name ||
+      meta.defaultSchema ||
+      meta.schemas[0].name
+    );
+  }, [meta]);
+
+  const [selectedSchema, setSelectedSchema] = useState<string>(params.schema || '');
+
+  useEffect(() => {
+    if (!meta || meta.schemas.length === 0) return;
+    setSelectedSchema((cur) => {
+      if (cur && meta.schemas.some((s) => s.name === cur)) return cur;
+      if (params.schema && meta.schemas.some((s) => s.name === params.schema)) return params.schema;
+      return preferredSchemaFromMeta;
+    });
+  }, [meta, params.schema, preferredSchemaFromMeta]);
 
   const [sqlText, setSqlText] = useState<string>(
     params.initialSql ??
@@ -62,30 +91,26 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
   const [selectedText, setSelectedText] = useState('');
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<QueryExecutionResult | null>(null);
-  const [activeResultIdx, setActiveResultIdx] = useState(0);
+  const [result, setResult] = useState<QueryExecutionResult | null>(params.initialResult ?? null);
+  const [activeResultIdx, setActiveResultIdx] = useState(() => {
+    const idx = params.initialResult?.resultSets.findIndex((r) => r.columns.length > 0) ?? -1;
+    return idx >= 0 ? idx : 0;
+  });
   const [viewMode, setViewMode] = useState<'grid' | 'json'>('grid');
   const [resultFilter, setResultFilter] = useState('');
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
 
   const runRef = useRef<(mode: 'selection' | 'all' | 'explain') => void>(() => {});
 
-  const sqlExtension = useMemo(() => {
-    const schemaMap: Record<string, string[]> = {};
-    if (meta) {
-      for (const s of meta.schemas) {
-        for (const t of s.tables) {
-          const cols = t.columns.map((c) => c.name);
-          schemaMap[t.name] = cols;
-          schemaMap[`${s.name}.${t.name}`] = cols;
-        }
-        for (const v of s.views) {
-          schemaMap[v.name] = v.columns.map((c) => c.name);
-        }
-      }
+  useEffect(() => {
+    if (activeConn && activeConnectionIds.includes(activeConn.id) && !meta) {
+      refreshSchema(activeConn.id).catch(() => {});
     }
+  }, [activeConn, activeConnectionIds, meta, refreshSchema]);
+
+  const sqlExtension = useMemo(() => {
     const d = caps?.sqlDialect;
-    const dialect =
+    const baseDialect =
       d === 'mysql'
         ? MySQL
         : d === 'postgresql' || d === 'duckdb'
@@ -95,8 +120,56 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
             : d === 'tsql'
               ? MSSQL
               : StandardSQL;
-    return cmSql({ dialect, schema: schemaMap, upperCaseKeywords: true });
-  }, [meta, caps?.sqlDialect]);
+
+    const ciDialect = SQLDialect.define({
+      ...baseDialect.spec,
+      caseInsensitiveIdentifiers: true,
+    });
+
+    const tooltipExt = tooltips({
+      position: 'fixed',
+      parent: typeof document !== 'undefined' ? document.body : undefined,
+    });
+
+    if (caps?.queryLanguage === 'document') {
+      return [
+        tooltipExt,
+        cmSql({ dialect: ciDialect, upperCaseKeywords: true }),
+        ciDialect.language.data.of({
+          autocomplete: createDocumentCompletionSource(meta),
+        }),
+      ];
+    }
+
+    if (caps?.queryLanguage === 'kv') {
+      return [
+        tooltipExt,
+        cmSql({ dialect: ciDialect, upperCaseKeywords: true }),
+        ciDialect.language.data.of({
+          autocomplete: createKvCompletionSource(),
+        }),
+      ];
+    }
+
+    return [
+      tooltipExt,
+      cmSql({ dialect: ciDialect, upperCaseKeywords: true }),
+      ciDialect.language.data.of({
+        autocomplete: createSqlContextCompletionSource(
+          meta,
+          activeConn?.engine,
+          selectedSchema || preferredSchemaFromMeta
+        ),
+      }),
+    ];
+  }, [
+    meta,
+    caps?.sqlDialect,
+    caps?.queryLanguage,
+    activeConn?.engine,
+    selectedSchema,
+    preferredSchemaFromMeta,
+  ]);
 
   const handleRun = async (mode: 'selection' | 'all' | 'explain') => {
     if (!activeConn) return;
@@ -118,10 +191,12 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
       const res = await executeSqlForConnection(
         activeConn.id,
         toRun,
-        mode === 'explain' ? 'Explain' : 'Query'
+        mode === 'explain' ? 'Explain' : 'Query',
+        selectedSchema || undefined
       );
       setResult(res);
-      setActiveResultIdx(0);
+      const firstRowIdx = res.resultSets.findIndex((r) => r.columns.length > 0);
+      setActiveResultIdx(firstRowIdx >= 0 ? firstRowIdx : 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -270,6 +345,7 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
               onChange={async (e) => {
                 const nextId = e.target.value;
                 setConnectionId(nextId);
+                setSelectedSchema('');
                 await connectToProfile(nextId).catch(() => {});
               }}
               className="text-xs font-medium bg-transparent focus:outline-none max-w-[180px]"
@@ -281,6 +357,27 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
               ))}
             </select>
           </div>
+
+          {caps?.supportsSchemas && meta && meta.schemas.length > 0 && (
+            <div
+              className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)]"
+              title="Active Schema / Database"
+            >
+              <span className="text-[10px] text-[var(--tp-muted)]">DB:</span>
+              <select
+                value={selectedSchema || preferredSchemaFromMeta}
+                onChange={(e) => setSelectedSchema(e.target.value)}
+                className="text-xs font-mono bg-transparent focus:outline-none max-w-[140px]"
+              >
+                {meta.schemas.map((s) => (
+                  <option key={s.name} value={s.name} className="bg-[var(--tp-surface)]">
+                    {s.name}
+                    {s.tables.length > 0 ? ` (${s.tables.length})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <button
             onClick={() => handleRun('selection')}
@@ -374,12 +471,13 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
       </div>
 
       {/* Editor */}
-      <div className="h-[44%] min-h-[140px] border-b border-[var(--tp-border)] overflow-hidden tp-code-editor">
+      <div className="h-[44%] min-h-[140px] border-b border-[var(--tp-border)] tp-code-editor">
         <CodeMirror
           value={sqlText}
           height="100%"
           className="h-full"
           theme={theme === 'dark' ? oneDark : 'light'}
+          basicSetup={{ autocompletion: true }}
           extensions={[sqlExtension, shortcutExt]}
           onChange={(val) => setSqlText(val)}
           onUpdate={(update) => {
@@ -403,7 +501,8 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
 
         {!result && !error && (
           <div className="flex-1 flex items-center justify-center text-xs text-[var(--tp-muted)]">
-            Press <kbd className="mx-1 px-1.5 py-0.5 rounded border border-[var(--tp-border)]">⌘+Enter</kbd> to run query.
+            Press <kbd className="mx-1 px-1.5 py-0.5 rounded border border-[var(--tp-border)]">⌘+Enter</kbd> to run query · Type or press{' '}
+            <kbd className="mx-1 px-1.5 py-0.5 rounded border border-[var(--tp-border)]">Ctrl+Space</kbd> for SQL autocomplete.
           </div>
         )}
 
@@ -417,7 +516,7 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
                     onClick={() => setActiveResultIdx(idx)}
                     className={`px-2 py-0.5 rounded font-medium whitespace-nowrap ${
                       activeResultIdx === idx
-                        ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
+                        ? 'tp-accent-soft border'
                         : 'text-[var(--tp-muted)] hover:text-[var(--tp-text)]'
                     }`}
                   >
@@ -443,14 +542,14 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
                   <div className="flex items-center rounded border border-[var(--tp-border)] overflow-hidden">
                     <button
                       onClick={() => setViewMode('grid')}
-                      className={`px-2 py-1 ${viewMode === 'grid' ? 'bg-blue-500/20 text-blue-400' : 'text-[var(--tp-muted)]'}`}
+                      className={`px-2 py-1 ${viewMode === 'grid' ? 'tp-accent-soft' : 'text-[var(--tp-muted)]'}`}
                       title="Grid"
                     >
                       <Table2 className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={() => setViewMode('json')}
-                      className={`px-2 py-1 ${viewMode === 'json' ? 'bg-blue-500/20 text-blue-400' : 'text-[var(--tp-muted)]'}`}
+                      className={`px-2 py-1 ${viewMode === 'json' ? 'tp-accent-soft' : 'text-[var(--tp-muted)]'}`}
                       title="JSON"
                     >
                       <Braces className="w-3.5 h-3.5" />

@@ -1,8 +1,10 @@
 import {
   ConnectionProfile,
   DatabaseMetadata,
+  DiscoveryResult,
   QueryExecutionResult,
   StoragePathsInfo,
+  TcpBridgeStatus,
   TestConnectionResult,
 } from '../types/workbench';
 import { apiRequest } from './storageBridge';
@@ -80,11 +82,12 @@ export async function introspectDatabase(
 
 export async function executeDatabaseQuery(
   profile: ConnectionProfile,
-  sql: string
+  sql: string,
+  targetSchema?: string
 ): Promise<QueryExecutionResult> {
   return apiRequest<QueryExecutionResult>('/api/db/execute', {
     method: 'POST',
-    body: { connectionId: profile.id, profile, sql },
+    body: { connectionId: profile.id, profile, sql, targetSchema },
     timeoutMs: 60000,
   });
 }
@@ -94,5 +97,42 @@ export async function cleanupEmbeddedStorage(profile: ConnectionProfile): Promis
     method: 'POST',
     body: { connectionId: profile.id },
     timeoutMs: 10000,
+  }).catch(() => {});
+}
+
+export async function updateLocalDatabaseAuth(profile: ConnectionProfile): Promise<void> {
+  await apiRequest('/api/db/update-local-auth', {
+    method: 'POST',
+    body: { profile },
+    timeoutMs: 10000,
+  });
+}
+
+export async function discoverLocalDatabases(): Promise<DiscoveryResult> {
+  return apiRequest<DiscoveryResult>('/api/discover', {
+    method: 'GET',
+    timeoutMs: 6000,
+  });
+}
+
+export async function startLocalTcpBridge(
+  profileOrId: ConnectionProfile | string
+): Promise<TcpBridgeStatus> {
+  const body =
+    typeof profileOrId === 'string'
+      ? { connectionId: profileOrId }
+      : { connectionId: profileOrId.id, profile: profileOrId };
+  return apiRequest<TcpBridgeStatus>('/api/db/tcp-start', {
+    method: 'POST',
+    body,
+    timeoutMs: 15000,
+  });
+}
+
+export async function stopLocalTcpBridge(connectionId: string): Promise<void> {
+  await apiRequest('/api/db/tcp-stop', {
+    method: 'POST',
+    body: { connectionId },
+    timeoutMs: 6000,
   }).catch(() => {});
 }
