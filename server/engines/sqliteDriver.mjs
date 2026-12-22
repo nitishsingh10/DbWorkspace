@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { EMBEDDED_DB_DIR, ensureStorageDirs } from '../storage.mjs';
+import { SQLITE_DB_DIR, ensureStorageDirs } from '../storage.mjs';
 import { splitSqlStatements } from '../sqlSplit.mjs';
 
 const sessions = new Map();
@@ -13,7 +13,7 @@ export function getOrCreateSqlite(profile) {
   if (!dbPath) {
     ensureStorageDirs();
     const safeId = profile.id.replace(/[^a-zA-Z0-9_-]/g, '');
-    dbPath = path.join(EMBEDDED_DB_DIR, `${safeId}.sqlite`);
+    dbPath = path.join(SQLITE_DB_DIR, `${safeId}.sqlite`);
   }
 
   const db = new DatabaseSync(dbPath);

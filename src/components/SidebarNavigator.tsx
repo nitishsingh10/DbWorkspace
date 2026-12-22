@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Cpu,
   Database,
   Eye,
@@ -44,6 +46,7 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
   const [filter, setFilter] = useState('');
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [copiedConnId, setCopiedConnId] = useState<string | null>(null);
 
   const toggle = (key: string, defaultOpen = true) => {
     setExpandedKeys((prev) => {
@@ -75,7 +78,7 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
   };
 
   const handleOpenTable = (conn: ConnectionProfile, table: TableMeta) => {
-    if (conn.engine === 'embedded_document' || conn.engine === 'mongo') {
+    if (conn.engine === 'mongo') {
       openPanel({
         panelId: `doc_${conn.id}_${table.schema}_${table.name}`,
         kind: 'document_browser',
@@ -86,7 +89,7 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
       });
       return;
     }
-    if (conn.engine === 'embedded_kv' || conn.engine === 'redis') {
+    if (conn.engine === 'redis') {
       openPanel({
         panelId: `kv_${conn.id}`,
         kind: 'kv_browser',
@@ -106,7 +109,7 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
   };
 
   const handleNewTable = (conn: ConnectionProfile, schema: string) => {
-    if (conn.engine === 'embedded_document' || conn.engine === 'mongo') {
+    if (conn.engine === 'mongo') {
       const colName = window.prompt('New Collection Name:');
       if (!colName?.trim()) return;
       executeSqlForConnection(
@@ -263,6 +266,34 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
                   </button>
                 </div>
               </div>
+
+              {connOpen && (conn.uri || conn.port) && (
+                <div className="mx-1.5 px-2 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] flex items-center justify-between gap-1 text-[10px] font-mono text-[var(--tp-muted)]">
+                  <span className="truncate">
+                    {conn.host || '127.0.0.1'}:{conn.port || caps.defaultPort}
+                  </span>
+                  {conn.uri && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigator.clipboard.writeText(conn.uri!).catch(() => {});
+                        setCopiedConnId(conn.id);
+                        setTimeout(() => setCopiedConnId((c) => (c === conn.id ? null : c)), 1400);
+                      }}
+                      title={`Copy Connection URL (${conn.uri})`}
+                      className="inline-flex items-center gap-0.5 text-blue-400 hover:text-blue-300 shrink-0"
+                    >
+                      {copiedConnId === conn.id ? (
+                        <Check className="w-2.5 h-2.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-2.5 h-2.5" />
+                      )}
+                      <span>{copiedConnId === conn.id ? 'Copied' : 'URI'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
               {connOpen && meta && (
                 <div className="pl-2.5 space-y-0.5">
@@ -553,7 +584,7 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
                 const d = await createBlankDiagram(
                   `ER Diagram ${diagrams.length + 1}`,
                   cid,
-                  c?.engine ?? 'embedded_mysql'
+                  c?.engine ?? 'mysql'
                 );
                 openPanel({
                   panelId: `diagram_${d.id}`,
@@ -603,13 +634,13 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
       {/* Compact Storage Path Footer */}
       {storagePaths && (
         <div className="h-7 px-2.5 border-t border-[var(--tp-border)] bg-[var(--tp-elevated)] flex items-center justify-between text-[10px] text-[var(--tp-muted)]">
-          <span className="truncate font-mono" title={storagePaths.embeddedDbDir}>
-            {storagePaths.embeddedDbDir}
+          <span className="truncate font-mono" title={storagePaths.instancesDir || storagePaths.appDataDir}>
+            {storagePaths.instancesDir || storagePaths.appDataDir}
           </span>
-          {storagePaths.embeddedDbDir.startsWith('/') && (
+          {storagePaths.appDataDir.startsWith('/') && (
             <button
-              onClick={() => revealPathInFinder(storagePaths.embeddedDbDir)}
-              title="Reveal Inbuilt Storage Folder"
+              onClick={() => revealPathInFinder(storagePaths.appDataDir)}
+              title="Reveal Data Directory"
               className="p-0.5 text-blue-400 hover:text-blue-300 shrink-0 ml-1"
             >
               <FolderOpen className="w-3 h-3" />

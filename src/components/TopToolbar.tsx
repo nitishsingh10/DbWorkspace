@@ -80,7 +80,7 @@ export function TopToolbar({
     const diag = await createBlankDiagram(
       `ER Diagram ${diagrams.length + 1}`,
       targetConn?.id,
-      targetConn?.engine ?? 'embedded_mysql'
+      targetConn?.engine ?? 'mysql'
     );
     openPanel({
       panelId: `diagram_${diag.id}`,

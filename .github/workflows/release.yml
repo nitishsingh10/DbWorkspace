@@ -74,3 +74,31 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+  publish-redis-runtimes:
+    needs: publish-tauri
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            clang_arch: arm64
+          - arch: x64
+            clang_arch: x86_64
+    runs-on: macos-latest
+    steps:
+      - name: Build static redis-server for macOS (${{ matrix.arch }})
+        run: |
+          curl -fsSL https://download.redis.io/redis-stable.tar.gz -o redis.tar.gz
+          mkdir -p src pkg/bin
+          tar -xzf redis.tar.gz -C src --strip-components=1
+          make -C src -j4 BUILD_TLS=no ARCH="-arch ${{ matrix.clang_arch }}" CFLAGS="-arch ${{ matrix.clang_arch }}" LDFLAGS="-arch ${{ matrix.clang_arch }}"
+          cp src/src/redis-server src/src/redis-cli pkg/bin/
+          tar -czf "redis-server-darwin-${{ matrix.arch }}.tar.gz" -C pkg .
+      - name: Upload macOS Redis runtime asset to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" "redis-server-darwin-${{ matrix.arch }}.tar.gz" --clobber

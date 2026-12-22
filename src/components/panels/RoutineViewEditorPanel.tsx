@@ -116,7 +116,7 @@ export function RoutineViewEditorPanel({ params }: { params: WorkbenchPanelParam
     const dialect =
       d === 'mysql'
         ? MySQL
-        : d === 'postgresql' || d === 'duckdb'
+        : d === 'postgresql'
           ? PostgreSQL
           : d === 'sqlite'
             ? SQLite

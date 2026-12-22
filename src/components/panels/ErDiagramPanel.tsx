@@ -254,7 +254,7 @@ export function ErDiagramPanel({ params }: { params: WorkbenchPanelParams }) {
     diagram?.connectionId || params.connectionId || connections[0]?.id || ''
   );
   const [targetEngine, setTargetEngine] = useState<EngineKind>(
-    diagram?.targetEngine ?? 'embedded_mysql'
+    diagram?.targetEngine ?? 'mysql'
   );
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
   const [editingRelId, setEditingRelId] = useState<string | null>(null);
@@ -844,11 +844,10 @@ export function ErDiagramPanel({ params }: { params: WorkbenchPanelParams }) {
                   }}
                   className="px-2 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)]"
                 >
-                  <option value="embedded_mysql">MySQL</option>
-                  <option value="embedded_postgres">PostgreSQL</option>
-                  <option value="embedded_sqlite">SQLite</option>
+                  <option value="mysql">MySQL</option>
+                  <option value="postgres">PostgreSQL</option>
+                  <option value="sqlite">SQLite</option>
                   <option value="mssql">SQL Server</option>
-                  <option value="embedded_duckdb">DuckDB</option>
                 </select>
               </div>
               <button onClick={() => setForwardSql(null)}>

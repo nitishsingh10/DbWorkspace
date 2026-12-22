@@ -19,11 +19,15 @@ export function resolveDataDir() {
 }
 
 export const DATA_DIR = resolveDataDir();
-export const EMBEDDED_DB_DIR = path.join(DATA_DIR, 'embedded_dbs');
+export const RUNTIMES_DIR = path.join(DATA_DIR, 'runtimes');
+export const INSTANCES_DIR = path.join(DATA_DIR, 'instances');
+export const SQLITE_DB_DIR = path.join(DATA_DIR, 'sqlite_dbs');
 
 export function ensureStorageDirs() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.mkdirSync(EMBEDDED_DB_DIR, { recursive: true });
+  fs.mkdirSync(RUNTIMES_DIR, { recursive: true });
+  fs.mkdirSync(INSTANCES_DIR, { recursive: true });
+  fs.mkdirSync(SQLITE_DB_DIR, { recursive: true });
 }
 
 function sanitizeStoreName(name) {
@@ -35,9 +39,6 @@ function sanitizeStoreName(name) {
 
 export function resolveStorePath(name) {
   const safe = sanitizeStoreName(name);
-  if (safe.startsWith('docdb_') || safe.startsWith('kvdb_')) {
-    return path.join(EMBEDDED_DB_DIR, `${safe}.json`);
-  }
   return path.join(DATA_DIR, `${safe}.json`);
 }
 
@@ -57,32 +58,20 @@ export function writeJsonStore(name, data) {
   fs.renameSync(tmpPath, filePath);
 }
 
-export function deleteEmbeddedFiles(connectionId) {
+export function deleteSqliteFile(connectionId) {
   ensureStorageDirs();
   const safeId = connectionId.replace(/[^a-zA-Z0-9_-]/g, '');
   if (!safeId) return;
-  const targets = [
-    path.join(EMBEDDED_DB_DIR, `${safeId}.sqlite`),
-    path.join(EMBEDDED_DB_DIR, `${safeId}.sqlite-wal`),
-    path.join(EMBEDDED_DB_DIR, `${safeId}.sqlite-shm`),
-    path.join(EMBEDDED_DB_DIR, `${safeId}.mysql.gz`),
-    path.join(EMBEDDED_DB_DIR, `${safeId}.mysql-state.json`),
-    path.join(EMBEDDED_DB_DIR, `${safeId}.duckdb`),
-    path.join(EMBEDDED_DB_DIR, `${safeId}.duckdb.wal`),
-    path.join(EMBEDDED_DB_DIR, `docdb_${safeId}.json`),
-    path.join(EMBEDDED_DB_DIR, `kvdb_${safeId}.json`),
-    path.join(EMBEDDED_DB_DIR, `${safeId}.auth.json`),
-    path.join(EMBEDDED_DB_DIR, `pg_${safeId}`),
-  ];
-  for (const t of targets) {
-    if (fs.existsSync(t)) {
-      fs.rmSync(t, { recursive: true, force: true });
+  for (const ext of ['', '-wal', '-shm']) {
+    const p = path.join(SQLITE_DB_DIR, `${safeId}.sqlite${ext}`);
+    if (fs.existsSync(p)) {
+      fs.rmSync(p, { recursive: true, force: true });
     }
   }
 }
 
 export function revealInFileManager(targetPath) {
-  const p = targetPath || EMBEDDED_DB_DIR;
+  const p = targetPath || DATA_DIR;
   if (process.platform === 'darwin') {
     exec(`open "${p.replace(/"/g, '\\"')}"`);
   } else if (process.platform === 'win32') {

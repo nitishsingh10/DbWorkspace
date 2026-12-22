@@ -4,51 +4,38 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   DATA_DIR,
-  EMBEDDED_DB_DIR,
-  deleteEmbeddedFiles,
+  INSTANCES_DIR,
+  RUNTIMES_DIR,
+  SQLITE_DB_DIR,
+  deleteSqliteFile,
   ensureStorageDirs,
   readJsonStore,
   revealInFileManager,
   writeJsonStore,
 } from './storage.mjs';
 import { discoverLocalDatabases } from './discover.mjs';
-import { saveLocalAuth, verifyOrInitLocalAuth } from './localAuth.mjs';
 import {
-  closeEmbeddedMysql,
-  executeEmbeddedMysql,
-  introspectEmbeddedMysql,
-  syncMysqlUserAccountIfOpen,
-} from './engines/embeddedMysql.mjs';
+  downloadAndInstallRuntime,
+  listRuntimesStatus,
+  removePortableRuntime,
+} from './runtimeManager.mjs';
 import {
-  closeEmbeddedPostgres,
-  executeEmbeddedPostgres,
-  introspectEmbeddedPostgres,
-  syncPostgresRoleIfOpen,
-} from './engines/embeddedPostgres.mjs';
+  createInstance,
+  deleteInstance,
+  getInstanceById,
+  getInstanceLogs,
+  listInstances,
+  restartInstance,
+  startInstance,
+  stopAllManagedInstances,
+  stopInstance,
+  updateInstanceConfig,
+} from './localInstances.mjs';
 import {
   closeSqlite,
   executeSqlite,
   introspectSqlite,
-} from './engines/embeddedSqlite.mjs';
-import {
-  closeEmbeddedDuckdb,
-  executeEmbeddedDuckdb,
-  introspectEmbeddedDuckdb,
-} from './engines/embeddedDuckdb.mjs';
-import {
-  deleteEmbeddedDoc,
-  executeEmbeddedDocument,
-  introspectEmbeddedDocument,
-  listEmbeddedDocs,
-  upsertEmbeddedDoc,
-} from './engines/embeddedDocument.mjs';
-import {
-  deleteEmbeddedKvEntry,
-  executeEmbeddedKv,
-  introspectEmbeddedKv,
-  listEmbeddedKvEntries,
-  upsertEmbeddedKvEntry,
-} from './engines/embeddedKv.mjs';
+} from './engines/sqliteDriver.mjs';
 import {
   connectExternal,
   disconnectExternal,
@@ -72,10 +59,51 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
-  '.wasm': 'application/wasm',
 };
 
 const activeProfiles = new Map();
+
+function normalizeEngine(engine) {
+  switch (engine) {
+    case 'embedded_mysql':
+      return 'mysql';
+    case 'embedded_postgres':
+      return 'postgres';
+    case 'embedded_document':
+      return 'mongo';
+    case 'embedded_kv':
+      return 'redis';
+    case 'embedded_sqlite':
+      return 'sqlite';
+    default:
+      return engine;
+  }
+}
+
+async function resolveEffectiveProfile(rawProfile, autoStartManaged = false) {
+  const engine = normalizeEngine(rawProfile.engine);
+  let profile = { ...rawProfile, engine };
+
+  if (profile.managedInstanceId) {
+    let inst = getInstanceById(profile.managedInstanceId);
+    if (!inst) {
+      throw new Error('Linked local database server instance no longer exists.');
+    }
+    if (autoStartManaged && inst.status !== 'running') {
+      inst = await startInstance(inst.id);
+    }
+    profile = {
+      ...profile,
+      host: '127.0.0.1',
+      port: inst.port,
+      database: profile.database || inst.database,
+      username: profile.username !== undefined ? profile.username : inst.username,
+      password: profile.password !== undefined ? profile.password : inst.password,
+      uri: inst.url,
+    };
+  }
+  return profile;
+}
 
 async function readBody(req) {
   const chunks = [];
@@ -94,46 +122,14 @@ function sendJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-function isLocalEmbeddedEngine(engine) {
-  return (
-    engine === 'embedded_mysql' ||
-    engine === 'embedded_postgres' ||
-    engine === 'embedded_sqlite' ||
-    engine === 'embedded_duckdb' ||
-    engine === 'embedded_document' ||
-    engine === 'embedded_kv'
-  );
-}
-
-async function connectByProfile(profile) {
+async function connectByProfile(rawProfile) {
+  const profile = await resolveEffectiveProfile(rawProfile, true);
   console.log(`[Engine] Connecting "${profile.name}" (${profile.engine})...`);
-  if (isLocalEmbeddedEngine(profile.engine)) {
-    verifyOrInitLocalAuth(profile, 'connect');
-  }
   let meta;
-  switch (profile.engine) {
-    case 'embedded_mysql':
-      meta = await introspectEmbeddedMysql(profile);
-      break;
-    case 'embedded_postgres':
-      meta = await introspectEmbeddedPostgres(profile);
-      break;
-    case 'embedded_sqlite':
-    case 'sqlite':
-      meta = await introspectSqlite(profile);
-      break;
-    case 'embedded_duckdb':
-      meta = await introspectEmbeddedDuckdb(profile);
-      break;
-    case 'embedded_document':
-      meta = await introspectEmbeddedDocument(profile.id);
-      break;
-    case 'embedded_kv':
-      meta = await introspectEmbeddedKv(profile.id);
-      break;
-    default:
-      meta = await connectExternal(profile);
-      break;
+  if (profile.engine === 'sqlite') {
+    meta = await introspectSqlite(profile);
+  } else {
+    meta = await connectExternal(profile);
   }
   activeProfiles.set(profile.id, profile);
   return meta;
@@ -143,75 +139,37 @@ async function disconnectById(connectionId) {
   const p = activeProfiles.get(connectionId);
   activeProfiles.delete(connectionId);
   if (!p) return;
-  switch (p.engine) {
-    case 'embedded_mysql':
-      return closeEmbeddedMysql(connectionId);
-    case 'embedded_postgres':
-      return closeEmbeddedPostgres(connectionId);
-    case 'embedded_sqlite':
-    case 'sqlite':
-      return closeSqlite(connectionId);
-    case 'embedded_duckdb':
-      return closeEmbeddedDuckdb(connectionId);
-    case 'embedded_document':
-    case 'embedded_kv':
-      return;
-    default:
-      return disconnectExternal(connectionId);
+  if (p.engine === 'sqlite') {
+    return closeSqlite(connectionId);
   }
+  return disconnectExternal(connectionId);
 }
 
-async function introspectByProfile(profile, targetDb) {
-  switch (profile.engine) {
-    case 'embedded_mysql':
-      return introspectEmbeddedMysql(profile);
-    case 'embedded_postgres':
-      return introspectEmbeddedPostgres(profile);
-    case 'embedded_sqlite':
-    case 'sqlite':
-      return introspectSqlite(profile);
-    case 'embedded_duckdb':
-      return introspectEmbeddedDuckdb(profile);
-    case 'embedded_document':
-      return introspectEmbeddedDocument(profile.id);
-    case 'embedded_kv':
-      return introspectEmbeddedKv(profile.id);
-    default:
-      return introspectExternal(profile, targetDb);
+async function introspectByProfile(rawProfile, targetDb) {
+  const profile = await resolveEffectiveProfile(rawProfile, false);
+  if (profile.engine === 'sqlite') {
+    return introspectSqlite(profile);
   }
+  return introspectExternal(profile, targetDb);
 }
 
-async function executeByProfile(profile, sql, targetSchema) {
-  switch (profile.engine) {
-    case 'embedded_mysql':
-      return executeEmbeddedMysql(profile, sql, targetSchema);
-    case 'embedded_postgres':
-      return executeEmbeddedPostgres(profile, sql);
-    case 'embedded_sqlite':
-    case 'sqlite':
-      return executeSqlite(profile, sql);
-    case 'embedded_duckdb':
-      return executeEmbeddedDuckdb(profile, sql);
-    case 'embedded_document':
-      return executeEmbeddedDocument(profile.id, sql);
-    case 'embedded_kv':
-      return executeEmbeddedKv(profile.id, sql);
-    default:
-      return executeExternal(profile, sql);
+async function executeByProfile(rawProfile, sql, targetSchema) {
+  const profile = await resolveEffectiveProfile(rawProfile, false);
+  if (profile.engine === 'sqlite') {
+    return executeSqlite(profile, sql);
   }
+  return executeExternal(profile, sql, targetSchema);
 }
 
-async function testByProfile(profile) {
+async function testByProfile(rawProfile) {
   const start = performance.now();
-  if (isLocalEmbeddedEngine(profile.engine) || profile.engine === 'sqlite') {
+  const profile = await resolveEffectiveProfile(rawProfile, false);
+  if (profile.engine === 'sqlite') {
     try {
-      if (isLocalEmbeddedEngine(profile.engine)) {
-        verifyOrInitLocalAuth(profile, 'test');
-      }
-      const meta = await introspectByProfile(profile);
+      const meta = await introspectSqlite(profile);
       return {
         ok: true,
-        message: `Connected: ${meta.serverVersion}`,
+        message: `Connected: SQLite ${meta.serverVersion}`,
         serverVersion: meta.serverVersion,
         latencyMs: Math.round(performance.now() - start),
       };
@@ -254,18 +212,26 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         pid: process.pid,
         dataDir: DATA_DIR,
-        embeddedDbDir: EMBEDDED_DB_DIR,
+        runtimesDir: RUNTIMES_DIR,
+        instancesDir: INSTANCES_DIR,
         activeConnectionIds: Array.from(activeProfiles.keys()),
       });
     }
 
     if (url.pathname === '/api/discover') {
-      const result = await discoverLocalDatabases(activeProfiles);
+      const managed = await listInstances();
+      const result = await discoverLocalDatabases(activeProfiles, managed);
       return sendJson(res, 200, result);
     }
 
     if (url.pathname === '/api/storage-info') {
-      return sendJson(res, 200, { appDataDir: DATA_DIR, embeddedDbDir: EMBEDDED_DB_DIR });
+      return sendJson(res, 200, {
+        appDataDir: DATA_DIR,
+        runtimesDir: RUNTIMES_DIR,
+        instancesDir: INSTANCES_DIR,
+        sqliteDir: SQLITE_DB_DIR,
+        embeddedDbDir: INSTANCES_DIR,
+      });
     }
 
     if (url.pathname === '/api/reveal-path' && req.method === 'POST') {
@@ -274,6 +240,74 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
+    // ---- Runtimes (Download / Remove real DB server packages) ----
+    if (url.pathname === '/api/runtimes' && req.method === 'GET') {
+      return sendJson(res, 200, { runtimes: listRuntimesStatus() });
+    }
+
+    if (url.pathname === '/api/runtimes/download' && req.method === 'POST') {
+      const body = await readBody(req);
+      const downloadState = await downloadAndInstallRuntime(body.engine);
+      return sendJson(res, 200, { downloadState, runtimes: listRuntimesStatus() });
+    }
+
+    if (url.pathname === '/api/runtimes/remove' && req.method === 'POST') {
+      const body = await readBody(req);
+      removePortableRuntime(body.engine);
+      return sendJson(res, 200, { runtimes: listRuntimesStatus() });
+    }
+
+    // ---- Managed Local OS Database Instances ----
+    if (url.pathname === '/api/instances' && req.method === 'GET') {
+      const instances = await listInstances();
+      return sendJson(res, 200, { instances });
+    }
+
+    if (url.pathname === '/api/instances/create' && req.method === 'POST') {
+      const body = await readBody(req);
+      let inst = await createInstance(body);
+      if (body.startNow !== false) {
+        inst = await startInstance(inst.id);
+      }
+      return sendJson(res, 200, { instance: inst });
+    }
+
+    if (url.pathname === '/api/instances/start' && req.method === 'POST') {
+      const body = await readBody(req);
+      const instance = await startInstance(body.id);
+      return sendJson(res, 200, { instance });
+    }
+
+    if (url.pathname === '/api/instances/stop' && req.method === 'POST') {
+      const body = await readBody(req);
+      const instance = await stopInstance(body.id);
+      return sendJson(res, 200, { instance });
+    }
+
+    if (url.pathname === '/api/instances/restart' && req.method === 'POST') {
+      const body = await readBody(req);
+      const instance = await restartInstance(body.id);
+      return sendJson(res, 200, { instance });
+    }
+
+    if (url.pathname === '/api/instances/update' && req.method === 'POST') {
+      const body = await readBody(req);
+      const instance = await updateInstanceConfig(body.id, body.patch || body);
+      return sendJson(res, 200, { instance });
+    }
+
+    if (url.pathname === '/api/instances/delete' && req.method === 'POST') {
+      const body = await readBody(req);
+      await deleteInstance(body.id, body.removeData !== false);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === '/api/instances/logs' && req.method === 'POST') {
+      const body = await readBody(req);
+      return sendJson(res, 200, { logs: getInstanceLogs(body.id) });
+    }
+
+    // ---- JSON Store ----
     if (url.pathname.startsWith('/api/store/')) {
       const storeName = decodeURIComponent(url.pathname.slice('/api/store/'.length));
       if (req.method === 'GET') {
@@ -287,6 +321,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // ---- Database Connection / Introspection / Execution ----
     if (url.pathname === '/api/db/connect' && req.method === 'POST') {
       const body = await readBody(req);
       const meta = await connectByProfile(body.profile);
@@ -297,22 +332,6 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/db/disconnect' && req.method === 'POST') {
       const body = await readBody(req);
       await disconnectById(body.connectionId);
-      return sendJson(res, 200, { ok: true });
-    }
-
-    if (url.pathname === '/api/db/update-local-auth' && req.method === 'POST') {
-      const body = await readBody(req);
-      const profile = body.profile;
-      if (!profile?.id) throw new Error('Connection profile missing');
-      saveLocalAuth(profile.id, profile.username, profile.password);
-      if (profile.engine === 'embedded_mysql') {
-        await syncMysqlUserAccountIfOpen(profile);
-      } else if (profile.engine === 'embedded_postgres') {
-        await syncPostgresRoleIfOpen(profile);
-      }
-      if (activeProfiles.has(profile.id)) {
-        activeProfiles.set(profile.id, profile);
-      }
       return sendJson(res, 200, { ok: true });
     }
 
@@ -341,60 +360,28 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/db/cleanup' && req.method === 'POST') {
       const body = await readBody(req);
       await disconnectById(body.connectionId).catch(() => {});
-      deleteEmbeddedFiles(body.connectionId);
+      deleteSqliteFile(body.connectionId);
       return sendJson(res, 200, { ok: true });
     }
 
     if (url.pathname === '/api/mongo/list-docs' && req.method === 'POST') {
       const body = await readBody(req);
-      const profile = getProfileFromStore(body.connectionId);
-      const docs =
-        profile?.engine === 'embedded_document'
-          ? listEmbeddedDocs(body.connectionId, body.collection)
-          : await mongoListDocs(body.connectionId, body.database, body.collection);
+      const docs = await mongoListDocs(body.connectionId, body.database, body.collection);
       return sendJson(res, 200, docs);
     }
 
     if (url.pathname === '/api/mongo/upsert-doc' && req.method === 'POST') {
       const body = await readBody(req);
-      const profile = getProfileFromStore(body.connectionId);
-      if (profile?.engine === 'embedded_document') {
-        upsertEmbeddedDoc(body.connectionId, body.collection, body.doc);
-      } else {
-        await mongoUpsertDoc(body.connectionId, body.database, body.collection, body.doc);
-      }
+      await mongoUpsertDoc(body.connectionId, body.database, body.collection, body.doc);
       return sendJson(res, 200, { ok: true });
     }
 
     if (url.pathname === '/api/mongo/delete-doc' && req.method === 'POST') {
       const body = await readBody(req);
-      const profile = getProfileFromStore(body.connectionId);
-      if (profile?.engine === 'embedded_document') {
-        deleteEmbeddedDoc(body.connectionId, body.collection, body.id);
-      } else {
-        await mongoDeleteDoc(body.connectionId, body.database, body.collection, body.id);
-      }
+      await mongoDeleteDoc(body.connectionId, body.database, body.collection, body.id);
       return sendJson(res, 200, { ok: true });
     }
 
-    if (url.pathname === '/api/kv/list' && req.method === 'POST') {
-      const body = await readBody(req);
-      return sendJson(res, 200, listEmbeddedKvEntries(body.connectionId));
-    }
-
-    if (url.pathname === '/api/kv/upsert' && req.method === 'POST') {
-      const body = await readBody(req);
-      upsertEmbeddedKvEntry(body.connectionId, body.entry);
-      return sendJson(res, 200, { ok: true });
-    }
-
-    if (url.pathname === '/api/kv/delete' && req.method === 'POST') {
-      const body = await readBody(req);
-      deleteEmbeddedKvEntry(body.connectionId, body.key);
-      return sendJson(res, 200, { ok: true });
-    }
-
-    // Serve built static frontend if --serve-dist
     if (SERVE_DIST && fs.existsSync(DIST_DIR)) {
       let filePath = path.join(DIST_DIR, url.pathname === '/' ? 'index.html' : url.pathname);
       if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
@@ -415,13 +402,21 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`[OmniWorkbench Engine] Listening on http://127.0.0.1:${PORT}`);
-  console.log(`[OmniWorkbench Storage] Data directory: ${EMBEDDED_DB_DIR}`);
+  console.log(`[DbWorkspace Engine] Listening on http://127.0.0.1:${PORT}`);
+  console.log(`[DbWorkspace Storage] Runtimes: ${RUNTIMES_DIR} | Instances: ${INSTANCES_DIR}`);
 });
 
+let shuttingDown = false;
+async function shutdownAll() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  await stopAllManagedInstances().catch(() => {});
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500);
+}
+
 for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, async () => {
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 500);
+  process.on(sig, () => {
+    shutdownAll();
   });
 }

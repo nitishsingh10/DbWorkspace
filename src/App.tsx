@@ -30,6 +30,7 @@ export function App() {
     open: boolean;
     initial?: ConnectionProfile | null;
     defaultEngine?: EngineKind;
+    defaultMode?: 'local' | 'remote';
     prefill?: Partial<ConnectionProfile>;
   }>({ open: false });
   const [importOpen, setImportOpen] = useState(false);
@@ -77,7 +78,7 @@ export function App() {
       <TopToolbar
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
-        onNewConnection={() => setConnModalState({ open: true, defaultEngine: 'embedded_mysql' })}
+        onNewConnection={() => setConnModalState({ open: true, defaultEngine: 'mysql', defaultMode: 'local' })}
         onOpenImportWizard={() => setImportOpen(true)}
         onOpenThemes={() => setThemeOpen(true)}
         onOpenUpdates={() => setUpdatesOpen(true)}
@@ -111,10 +112,11 @@ export function App() {
         {activeView === 'home' ? (
           <div className="flex-1 min-h-0">
             <ConnectionsHome
-              onNewConnection={(eng, prefill) =>
+              onNewConnection={(eng, prefill, mode) =>
                 setConnModalState({
                   open: true,
-                  defaultEngine: eng || 'embedded_mysql',
+                  defaultEngine: eng || 'mysql',
+                  defaultMode: mode,
                   prefill,
                 })
               }
@@ -128,7 +130,7 @@ export function App() {
             {sidebarOpen && (
               <SidebarNavigator
                 onNewConnection={() =>
-                  setConnModalState({ open: true, defaultEngine: 'embedded_mysql' })
+                  setConnModalState({ open: true, defaultEngine: 'mysql', defaultMode: 'local' })
                 }
               />
             )}
@@ -143,6 +145,7 @@ export function App() {
         <ConnectionModal
           initial={connModalState.initial}
           defaultEngine={connModalState.defaultEngine}
+          defaultMode={connModalState.defaultMode}
           prefill={connModalState.prefill}
           onClose={() => setConnModalState({ open: false })}
           onSave={async (profile, connectNow, rawPassword) => {

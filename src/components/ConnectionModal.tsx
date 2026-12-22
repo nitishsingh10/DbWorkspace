@@ -1,19 +1,28 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
+  Download,
   Eye,
   EyeOff,
   FolderOpen,
   Loader2,
   Lock,
+  Server,
   X,
   XCircle,
 } from 'lucide-react';
-import { ConnectionProfile, EngineKind, TestConnectionResult } from '../types/workbench';
-import { getEngineCapabilities } from '../engines/sqlDialect';
+import {
+  ConnectionProfile,
+  EngineKind,
+  RuntimeEngineKind,
+  TestConnectionResult,
+} from '../types/workbench';
+import { getEngineCapabilities, normalizeEngineKind } from '../engines/sqlDialect';
 import { testDatabaseConnection } from '../engines/engineService';
 import { isTauriEnv } from '../engines/storageBridge';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
@@ -26,73 +35,53 @@ export type EngineFamilyKey =
   | 'mariadb'
   | 'sqlite'
   | 'mssql'
-  | 'duckdb'
   | 'redis';
 
 interface FamilyDef {
   key: EngineFamilyKey;
   label: string;
-  localEngine?: EngineKind;
-  remoteEngine?: EngineKind;
+  engine: EngineKind;
+  supportsManagedLocal: boolean;
   defaultPort?: number;
 }
 
 const TOP_FAMILIES: FamilyDef[] = [
-  {
-    key: 'mysql',
-    label: 'MySQL',
-    localEngine: 'embedded_mysql',
-    remoteEngine: 'mysql',
-    defaultPort: 3306,
-  },
+  { key: 'mysql', label: 'MySQL', engine: 'mysql', supportsManagedLocal: true, defaultPort: 3306 },
   {
     key: 'postgres',
     label: 'PostgreSQL',
-    localEngine: 'embedded_postgres',
-    remoteEngine: 'postgres',
+    engine: 'postgres',
+    supportsManagedLocal: true,
     defaultPort: 5432,
   },
   {
     key: 'mongo',
     label: 'MongoDB',
-    localEngine: 'embedded_document',
-    remoteEngine: 'mongo',
+    engine: 'mongo',
+    supportsManagedLocal: true,
     defaultPort: 27017,
   },
 ];
 
 const OTHER_FAMILIES: FamilyDef[] = [
-  { key: 'mariadb', label: 'MariaDB', remoteEngine: 'mariadb', defaultPort: 3306 },
-  {
-    key: 'sqlite',
-    label: 'SQLite',
-    localEngine: 'embedded_sqlite',
-    remoteEngine: 'sqlite',
-  },
-  { key: 'mssql', label: 'SQL Server', remoteEngine: 'mssql', defaultPort: 1433 },
-  { key: 'duckdb', label: 'DuckDB', localEngine: 'embedded_duckdb' },
-  {
-    key: 'redis',
-    label: 'Redis',
-    localEngine: 'embedded_kv',
-    remoteEngine: 'redis',
-    defaultPort: 6379,
-  },
+  { key: 'mariadb', label: 'MariaDB', engine: 'mariadb', supportsManagedLocal: false, defaultPort: 3306 },
+  { key: 'sqlite', label: 'SQLite', engine: 'sqlite', supportsManagedLocal: false },
+  { key: 'mssql', label: 'SQL Server', engine: 'mssql', supportsManagedLocal: false, defaultPort: 1433 },
+  { key: 'redis', label: 'Redis', engine: 'redis', supportsManagedLocal: true, defaultPort: 6379 },
 ];
 
 const ALL_FAMILIES = [...TOP_FAMILIES, ...OTHER_FAMILIES];
 
-function familyFromEngine(engine: EngineKind): { family: FamilyDef; mode: 'local' | 'remote' } {
-  for (const fam of ALL_FAMILIES) {
-    if (fam.localEngine === engine) return { family: fam, mode: 'local' };
-    if (fam.remoteEngine === engine) return { family: fam, mode: 'remote' };
-  }
-  return { family: TOP_FAMILIES[0], mode: 'local' };
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toFixed(mb >= 100 ? 0 : 1)} MB`;
 }
 
 interface ConnectionModalProps {
   initial?: ConnectionProfile | null;
   defaultEngine?: EngineKind;
+  defaultMode?: 'local' | 'remote';
   prefill?: Partial<ConnectionProfile>;
   onClose: () => void;
   onSave: (profile: ConnectionProfile, connectNow: boolean, rawPassword?: string) => Promise<void>;
@@ -102,39 +91,58 @@ const COLORS = ['#3b82f6', '#38bdf8', '#22c55e', '#f59e0b', '#6366f1', '#ec4899'
 
 export function ConnectionModal({
   initial,
-  defaultEngine = 'embedded_mysql',
+  defaultEngine = 'mysql',
+  defaultMode,
   prefill,
   onClose,
   onSave,
 }: ConnectionModalProps) {
-  const storagePaths = useWorkbenchStore((s) => s.storagePaths);
-  const seed = initial ?? prefill;
-  const resolved = familyFromEngine(seed?.engine ?? defaultEngine);
+  const {
+    runtimes,
+    storagePaths,
+    downloadRuntimeEngine,
+    createAndLinkLocalServer,
+    connectToProfile,
+  } = useWorkbenchStore();
 
-  const [familyKey, setFamilyKey] = useState<EngineFamilyKey>(resolved.family.key);
-  const [mode, setMode] = useState<'local' | 'remote'>(resolved.mode);
+  const seed = initial ?? prefill;
+  const seedEngine = normalizeEngineKind(seed?.engine ?? defaultEngine);
+  const initialFamily = ALL_FAMILIES.find((f) => f.engine === seedEngine) ?? TOP_FAMILIES[0];
+
+  const [familyKey, setFamilyKey] = useState<EngineFamilyKey>(initialFamily.key);
+  const [mode, setMode] = useState<'local' | 'remote'>(() => {
+    if (initial) return initial.managedInstanceId ? 'local' : 'remote';
+    if (prefill?.host || prefill?.uri) return 'remote';
+    if (defaultMode && initialFamily.supportsManagedLocal) return defaultMode;
+    return initialFamily.supportsManagedLocal ? 'local' : 'remote';
+  });
   const [showOthers, setShowOthers] = useState(
-    OTHER_FAMILIES.some((f) => f.key === resolved.family.key)
+    OTHER_FAMILIES.some((f) => f.key === initialFamily.key)
   );
 
   const selectedFamily = ALL_FAMILIES.find((f) => f.key === familyKey) ?? TOP_FAMILIES[0];
-  const engine: EngineKind =
-    mode === 'local'
-      ? (selectedFamily.localEngine ?? selectedFamily.remoteEngine!)
-      : (selectedFamily.remoteEngine ?? selectedFamily.localEngine!);
-
+  const engine: EngineKind = selectedFamily.engine;
   const caps = getEngineCapabilities(engine);
-  const isEmbedded = caps.category === 'embedded';
-  const isFileEngine = engine === 'sqlite' || engine === 'embedded_sqlite';
+  const isManagedLocalMode = selectedFamily.supportsManagedLocal && mode === 'local';
+  const isFileEngine = engine === 'sqlite';
+
+  const runtimeInfo = useMemo(
+    () => runtimes.find((r) => r.engine === (engine as RuntimeEngineKind)) ?? null,
+    [runtimes, engine]
+  );
 
   const [name, setName] = useState(seed?.name ?? '');
   const [color, setColor] = useState(seed?.color ?? caps.accentColor);
   const [host, setHost] = useState(seed?.host ?? '127.0.0.1');
   const [port, setPort] = useState<string>(
-    String(seed?.port ?? selectedFamily.defaultPort ?? '')
+    seed?.port ? String(seed.port) : initial || prefill?.port ? String(selectedFamily.defaultPort ?? '') : ''
   );
-  const [database, setDatabase] = useState(seed?.database ?? '');
-  const [username, setUsername] = useState(seed?.username ?? '');
+  const [database, setDatabase] = useState(
+    seed?.database ?? (engine === 'postgres' ? 'postgres' : engine === 'mongo' || engine === 'mysql' ? 'local_db' : '')
+  );
+  const [username, setUsername] = useState(
+    seed?.username ?? (engine === 'mysql' ? 'root' : engine === 'postgres' ? 'postgres' : '')
+  );
   const [password, setPassword] = useState(seed?.password ?? '');
   const [showPassword, setShowPassword] = useState(false);
   const [requirePasswordPrompt, setRequirePasswordPrompt] = useState(
@@ -144,26 +152,51 @@ export function ConnectionModal({
   const [uri, setUri] = useState(seed?.uri ?? '');
   const [ssl, setSsl] = useState(seed?.ssl ?? false);
 
+  const [copiedUrl, setCopiedUrl] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestConnectionResult | null>(null);
   const [saving, setSaving] = useState(false);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const previewUrl = useMemo(() => {
+    const p = port.trim() || String(selectedFamily.defaultPort || 3306);
+    const db = database.trim() || (engine === 'postgres' ? 'postgres' : engine === 'redis' ? '0' : 'local_db');
+    const u = username.trim();
+    const passPart = password ? `:${encodeURIComponent(password)}` : '';
+    if (engine === 'mysql' || engine === 'mariadb') {
+      return `mysql://${encodeURIComponent(u || 'root')}${passPart}@127.0.0.1:${p}/${encodeURIComponent(db)}`;
+    }
+    if (engine === 'postgres') {
+      return `postgres://${encodeURIComponent(u || 'postgres')}${passPart}@127.0.0.1:${p}/${encodeURIComponent(db)}`;
+    }
+    if (engine === 'mongo') {
+      const auth = u && password ? `${encodeURIComponent(u)}:${encodeURIComponent(password)}@` : '';
+      return `mongodb://${auth}127.0.0.1:${p}/${encodeURIComponent(db)}${auth ? '?authSource=admin' : ''}`;
+    }
+    if (engine === 'redis') {
+      const auth = password ? `:${encodeURIComponent(password)}@` : '';
+      return `redis://${auth}127.0.0.1:${p}/0`;
+    }
+    return '';
+  }, [engine, port, database, username, password, selectedFamily.defaultPort]);
 
   const handleSelectFamily = (fam: FamilyDef) => {
     setFamilyKey(fam.key);
-    const nextMode =
-      mode === 'local' && fam.localEngine
-        ? 'local'
-        : fam.remoteEngine
-          ? 'remote'
-          : 'local';
+    const nextMode = fam.supportsManagedLocal && mode === 'local' ? 'local' : fam.supportsManagedLocal && !initial ? 'local' : 'remote';
     setMode(nextMode);
-    const nextEng =
-      nextMode === 'local'
-        ? (fam.localEngine ?? fam.remoteEngine!)
-        : (fam.remoteEngine ?? fam.localEngine!);
-    setColor(getEngineCapabilities(nextEng).accentColor);
-    setPort(fam.defaultPort ? String(fam.defaultPort) : '');
+    setColor(getEngineCapabilities(fam.engine).accentColor);
+    if (!initial) {
+      setPort(nextMode === 'remote' && fam.defaultPort ? String(fam.defaultPort) : '');
+      setDatabase(
+        fam.engine === 'postgres'
+          ? 'postgres'
+          : fam.engine === 'mysql' || fam.engine === 'mongo'
+            ? 'local_db'
+            : ''
+      );
+      setUsername(fam.engine === 'mysql' ? 'root' : fam.engine === 'postgres' ? 'postgres' : '');
+    }
     setTestResult(null);
     setError(null);
   };
@@ -229,18 +262,20 @@ export function ConnectionModal({
     }
   };
 
-  const buildProfile = (includeRawPassword = false): ConnectionProfile => ({
+  const buildRemoteProfile = (includeRawPassword = false): ConnectionProfile => ({
     id: initial?.id ?? `conn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     name:
       name.trim() ||
-      (isEmbedded ? `${selectedFamily.label} (Local)` : `${selectedFamily.label} (${host})`),
+      (isFileEngine
+        ? `SQLite (${filePath.split(/[/\\]/).pop() || 'Local'})`
+        : `${selectedFamily.label} (${host})`),
     engine,
     color,
-    host: isEmbedded || isFileEngine ? undefined : host.trim() || '127.0.0.1',
-    port: isEmbedded || isFileEngine ? undefined : port ? Number(port) : caps.defaultPort,
+    host: isFileEngine ? undefined : host.trim() || '127.0.0.1',
+    port: isFileEngine ? undefined : port ? Number(port) : caps.defaultPort,
     database:
       database.trim() ||
-      (engine === 'postgres' ? 'postgres' : engine === 'embedded_mysql' ? 'local_db' : undefined),
+      (engine === 'postgres' ? 'postgres' : engine === 'mysql' ? 'local_db' : undefined),
     username: username.trim() || undefined,
     password: includeRawPassword
       ? password || undefined
@@ -248,9 +283,10 @@ export function ConnectionModal({
         ? undefined
         : password || undefined,
     filePath: isFileEngine ? filePath.trim() || undefined : undefined,
-    uri: isEmbedded || isFileEngine ? undefined : uri.trim() || undefined,
+    uri: isFileEngine ? undefined : uri.trim() || undefined,
     ssl,
-    isEmbedded,
+    managedInstanceId: initial?.managedInstanceId,
+    isEmbedded: isFileEngine,
     requirePasswordPrompt: requirePasswordPrompt || undefined,
     createdAt: initial?.createdAt ?? new Date().toISOString(),
     lastConnectedAt: initial?.lastConnectedAt,
@@ -261,7 +297,7 @@ export function ConnectionModal({
     setTestResult(null);
     setError(null);
     try {
-      const res = await testDatabaseConnection(buildProfile(true));
+      const res = await testDatabaseConnection(buildRemoteProfile(true));
       setTestResult(res);
     } catch (e) {
       setTestResult({
@@ -274,39 +310,88 @@ export function ConnectionModal({
     }
   };
 
+  const ensureRuntimeReadyForModal = async (targetEngine: RuntimeEngineKind) => {
+    const cur = useWorkbenchStore
+      .getState()
+      .runtimes.find((r) => r.engine === targetEngine);
+    if (cur?.installed) return;
+
+    setStatusNote(`Downloading official ${selectedFamily.label} server runtime...`);
+    await downloadRuntimeEngine(targetEngine);
+
+    // Wait for background install to complete cleanly
+    while (true) {
+      await new Promise((r) => setTimeout(r, 500));
+      const latest = useWorkbenchStore
+        .getState()
+        .runtimes.find((r) => r.engine === targetEngine);
+      if (latest?.installed) return;
+      if (latest?.downloadState?.stage === 'error') {
+        throw new Error(latest.downloadState.error || `Failed to install ${selectedFamily.label}`);
+      }
+      if (!latest?.downloadState) {
+        await useWorkbenchStore.getState().refreshRuntimes();
+      }
+    }
+  };
+
   const handleSubmit = async (connectNow: boolean) => {
     setSaving(true);
     setError(null);
+    setStatusNote(null);
     try {
-      await onSave(buildProfile(false), connectNow, password || undefined);
+      if (isManagedLocalMode && !initial?.managedInstanceId) {
+        const runtimeEngine = engine as RuntimeEngineKind;
+        await ensureRuntimeReadyForModal(runtimeEngine);
+        setStatusNote(`Initializing and starting real ${selectedFamily.label} process...`);
+        const { profile } = await createAndLinkLocalServer({
+          name: name.trim() || `${selectedFamily.label} Local`,
+          engine: runtimeEngine,
+          port: port.trim() ? Number(port.trim()) : undefined,
+          database:
+            database.trim() ||
+            (runtimeEngine === 'postgres'
+              ? 'postgres'
+              : runtimeEngine === 'redis'
+                ? '0'
+                : 'local_db'),
+          username: username.trim(),
+          password,
+          color,
+          requirePasswordPrompt,
+        });
+        if (connectNow) {
+          await connectToProfile(
+            profile.id,
+            requirePasswordPrompt ? { username: username.trim() || undefined, password } : undefined
+          );
+        }
+        onClose();
+        return;
+      }
+
+      await onSave(buildRemoteProfile(false), connectNow, password || undefined);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
+      setStatusNote(null);
     }
   };
 
-  const getStorageHint = (): string => {
-    const dir = storagePaths?.embeddedDbDir || 'Application Support / embedded_dbs';
-    if (engine === 'embedded_sqlite') return `Stored on disk: ${dir}/<id>.sqlite`;
-    if (engine === 'embedded_mysql') return `Stored on disk: ${dir}/<id>.mysql.gz`;
-    if (engine === 'embedded_postgres') return `Stored on disk: ${dir}/pg_<id>/`;
-    if (engine === 'embedded_duckdb') return `Stored on disk: ${dir}/<id>.duckdb`;
-    if (engine === 'embedded_document') return `Stored on disk: ${dir}/docdb_<id>.json`;
-    if (engine === 'embedded_kv') return `Stored on disk: ${dir}/kvdb_<id>.json`;
-    return `Stored in: ${dir}`;
-  };
+  const dl = runtimeInfo?.downloadState;
+  const isDlActive =
+    dl && (dl.stage === 'resolving' || dl.stage === 'downloading' || dl.stage === 'extracting');
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
       <div className="w-full max-w-xl rounded-lg border border-[var(--tp-border)] bg-[var(--tp-surface)] text-[var(--tp-text)] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Title bar */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--tp-border)] bg-[var(--tp-elevated)]">
           <div className="flex items-center gap-2">
             <EngineIcon engine={engine} className="w-4 h-4" />
             <h2 className="text-sm font-semibold">
-              {initial ? 'Edit Connection' : 'New Connection'}
+              {initial ? 'Edit Connection' : 'New Database Server / Connection'}
             </h2>
           </div>
           <button
@@ -318,101 +403,161 @@ export function ConnectionModal({
         </div>
 
         <div className="p-4 overflow-y-auto space-y-4 text-xs">
-          {/* Primary top 3 engines: MySQL, PGSQL, Mongo */}
+          {/* Primary Top 3 */}
           <div className="space-y-2">
-            <div className="text-[11px] font-medium text-[var(--tp-muted)]">Database Type</div>
+            <div className="text-[11px] font-medium text-[var(--tp-muted)]">Database Engine</div>
             <div className="grid grid-cols-3 gap-2">
               {TOP_FAMILIES.map((fam) => {
                 const active = familyKey === fam.key;
-                const iconEng = fam.remoteEngine ?? fam.localEngine!;
                 return (
                   <button
                     key={fam.key}
                     type="button"
+                    disabled={Boolean(initial)}
                     onClick={() => handleSelectFamily(fam)}
-                    className={`flex items-center gap-2 px-3 py-2.5 rounded-md border font-medium transition ${
+                    className={`flex items-center gap-2 px-3 py-2.5 rounded-md border font-medium transition disabled:opacity-75 ${
                       active
                         ? 'border-blue-500 bg-blue-500/12 text-[var(--tp-text)]'
                         : 'border-[var(--tp-border)] bg-[var(--tp-bg)] hover:border-[var(--tp-muted)] text-[var(--tp-muted)]'
                     }`}
                   >
-                    <EngineIcon engine={iconEng} className="w-4 h-4 shrink-0" />
+                    <EngineIcon engine={fam.engine} className="w-4 h-4 shrink-0" />
                     <span>{fam.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Others collapsible row */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowOthers((v) => !v)}
-                className="inline-flex items-center gap-1 text-[11px] text-[var(--tp-muted)] hover:text-[var(--tp-text)] py-1"
-              >
-                {showOthers ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5" />
-                )}
-                <span>Others (MariaDB, SQLite, SQL Server, DuckDB, Redis)</span>
-              </button>
+            {!initial && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowOthers((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] text-[var(--tp-muted)] hover:text-[var(--tp-text)] py-1"
+                >
+                  {showOthers ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  )}
+                  <span>Others (MariaDB, SQLite, SQL Server, Redis)</span>
+                </button>
 
-              {showOthers && (
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 pt-1.5">
-                  {OTHER_FAMILIES.map((fam) => {
-                    const active = familyKey === fam.key;
-                    const iconEng = fam.remoteEngine ?? fam.localEngine!;
-                    return (
-                      <button
-                        key={fam.key}
-                        type="button"
-                        onClick={() => handleSelectFamily(fam)}
-                        className={`flex items-center gap-1.5 px-2.5 py-2 rounded-md border text-[11px] font-medium transition ${
-                          active
-                            ? 'border-blue-500 bg-blue-500/12 text-[var(--tp-text)]'
-                            : 'border-[var(--tp-border)] bg-[var(--tp-bg)] hover:border-[var(--tp-muted)] text-[var(--tp-muted)]'
-                        }`}
-                      >
-                        <EngineIcon engine={iconEng} className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">{fam.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                {showOthers && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1.5">
+                    {OTHER_FAMILIES.map((fam) => {
+                      const active = familyKey === fam.key;
+                      return (
+                        <button
+                          key={fam.key}
+                          type="button"
+                          onClick={() => handleSelectFamily(fam)}
+                          className={`flex items-center gap-1.5 px-2.5 py-2 rounded-md border text-[11px] font-medium transition ${
+                            active
+                              ? 'border-blue-500 bg-blue-500/12 text-[var(--tp-text)]'
+                              : 'border-[var(--tp-border)] bg-[var(--tp-bg)] hover:border-[var(--tp-muted)] text-[var(--tp-muted)]'
+                          }`}
+                        >
+                          <EngineIcon engine={fam.engine} className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{fam.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Local (Inbuilt) vs Remote Server toggle */}
-          {selectedFamily.localEngine && selectedFamily.remoteEngine && (
+          {/* Local Managed Server vs Remote URL */}
+          {selectedFamily.supportsManagedLocal && !initial && (
             <div className="flex items-center gap-1 p-1 rounded-md border border-[var(--tp-border)] bg-[var(--tp-bg)] w-fit">
               <button
                 type="button"
-                onClick={() => setMode('local')}
+                onClick={() => {
+                  setMode('local');
+                  setPort('');
+                }}
                 className={`px-3 py-1 rounded text-xs font-medium transition ${
                   mode === 'local'
                     ? 'tp-accent-btn'
                     : 'text-[var(--tp-muted)] hover:text-[var(--tp-text)]'
                 }`}
               >
-                Local (Inbuilt)
+                Local Server (Real Process)
               </button>
               <button
                 type="button"
-                onClick={() => setMode('remote')}
+                onClick={() => {
+                  setMode('remote');
+                  if (!port && selectedFamily.defaultPort) setPort(String(selectedFamily.defaultPort));
+                }}
                 className={`px-3 py-1 rounded text-xs font-medium transition ${
                   mode === 'remote'
                     ? 'tp-accent-btn'
                     : 'text-[var(--tp-muted)] hover:text-[var(--tp-text)]'
                 }`}
               >
-                {selectedFamily.key === 'sqlite' ? 'Existing File' : 'Remote / Server'}
+                Connect via URL / Host
               </button>
             </div>
           )}
 
-          {/* Connection Name & Color Tag */}
+          {/* Runtime Download Status Banner in Local Mode */}
+          {isManagedLocalMode && runtimeInfo && (
+            <div className="rounded-lg border border-[var(--tp-border)] bg-[var(--tp-bg)] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Server className="w-4 h-4 shrink-0 text-blue-400" />
+                  <div className="min-w-0">
+                    <div className="font-medium truncate">
+                      {runtimeInfo.installed
+                        ? `${runtimeInfo.label} ${runtimeInfo.installedVersion || ''} Ready`
+                        : `${runtimeInfo.label} not downloaded yet`}
+                    </div>
+                    <div className="text-[11px] text-[var(--tp-muted)] truncate font-mono">
+                      {runtimeInfo.installed
+                        ? runtimeInfo.binPath
+                        : `${runtimeInfo.sourceLabel} • ~${runtimeInfo.approxSizeMb} MB`}
+                    </div>
+                  </div>
+                </div>
+                {!runtimeInfo.installed && !isDlActive && (
+                  <button
+                    type="button"
+                    onClick={() => downloadRuntimeEngine(runtimeInfo.engine)}
+                    className="px-2.5 py-1.5 rounded-md tp-accent-btn text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Download
+                  </button>
+                )}
+              </div>
+
+              {isDlActive && dl && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--tp-muted)]">
+                    <span>{dl.message}</span>
+                    <span className="font-mono">
+                      {formatBytes(dl.downloadedBytes)}
+                      {dl.totalBytes > 0 ? ` / ${formatBytes(dl.totalBytes)}` : ''} ({dl.percent}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[var(--tp-elevated)] overflow-hidden">
+                    <div
+                      className="h-full bg-blue-500 transition-all duration-300"
+                      style={{ width: `${dl.stage === 'extracting' ? 100 : dl.percent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {dl?.stage === 'error' && dl.error && (
+                <div className="text-[11px] text-rose-400">{dl.error}</div>
+              )}
+            </div>
+          )}
+
+          {/* Name & Color */}
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
               <label className="block text-[11px] font-medium text-[var(--tp-muted)] mb-1">
@@ -421,7 +566,7 @@ export function ConnectionModal({
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder={`${selectedFamily.label} ${mode === 'local' ? 'Local' : 'Connection'}`}
+                placeholder={`${selectedFamily.label} ${isManagedLocalMode ? 'Local' : 'Server'}`}
                 autoCorrect="off"
                 autoCapitalize="off"
                 autoComplete="off"
@@ -449,18 +594,18 @@ export function ConnectionModal({
             </div>
           </div>
 
-          {/* Inbuilt Local Storage Info, Database Name & Credentials */}
-          {isEmbedded && (
+          {/* Managed Local Instance Settings */}
+          {isManagedLocalMode && (
             <div className="space-y-3 rounded-md border border-[var(--tp-border)] bg-[var(--tp-bg)] p-3">
-              {engine !== 'embedded_sqlite' && (
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[11px] font-medium text-[var(--tp-muted)] mb-1">
-                    Database Name (optional)
+                    Database Name
                   </label>
                   <input
                     value={database}
                     onChange={(e) => setDatabase(e.target.value)}
-                    placeholder="local_db"
+                    placeholder={engine === 'postgres' ? 'postgres' : 'local_db'}
                     autoCorrect="off"
                     autoCapitalize="off"
                     autoComplete="off"
@@ -468,39 +613,27 @@ export function ConnectionModal({
                     className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] font-mono"
                   />
                 </div>
-              )}
-
-              {engine === 'embedded_sqlite' && (
                 <div>
                   <label className="block text-[11px] font-medium text-[var(--tp-muted)] mb-1">
-                    File Path (leave blank to store in AppData)
+                    Port (blank = auto from {selectedFamily.defaultPort})
                   </label>
-                  <div className="flex gap-2">
-                    <input
-                      value={filePath}
-                      onChange={(e) => setFilePath(e.target.value)}
-                      placeholder="Auto-managed in embedded_dbs folder"
-                      autoCorrect="off"
-                      autoCapitalize="off"
-                      autoComplete="off"
-                      spellCheck={false}
-                      className="flex-1 px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] font-mono"
-                    />
-                    <button
-                      type="button"
-                      onClick={handlePickFile}
-                      className="px-2.5 py-1.5 rounded border border-[var(--tp-border)] hover:bg-[var(--tp-elevated)] inline-flex items-center gap-1"
-                    >
-                      <FolderOpen className="w-3.5 h-3.5" /> Browse
-                    </button>
-                  </div>
+                  <input
+                    value={port}
+                    onChange={(e) => setPort(e.target.value.replace(/[^\d]/g, ''))}
+                    placeholder={`Auto (${selectedFamily.defaultPort})`}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] font-mono"
+                  />
                 </div>
-              )}
+              </div>
 
               <div className="grid grid-cols-2 gap-2.5 pt-1 border-t border-[var(--tp-border)]/70">
                 <div>
                   <label className="block text-[11px] font-medium text-[var(--tp-muted)] mb-1">
-                    Username (optional)
+                    Username
                   </label>
                   <input
                     value={username}
@@ -509,13 +642,7 @@ export function ConnectionModal({
                     autoCapitalize="off"
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder={
-                      engine === 'embedded_postgres'
-                        ? 'postgres'
-                        : engine === 'embedded_mysql'
-                          ? 'root'
-                          : 'admin'
-                    }
+                    placeholder={engine === 'postgres' ? 'postgres' : engine === 'mysql' ? 'root' : 'admin'}
                     className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] font-mono"
                   />
                 </div>
@@ -532,7 +659,7 @@ export function ConnectionModal({
                       autoCapitalize="off"
                       autoComplete="new-password"
                       spellCheck={false}
-                      placeholder={initial?.requirePasswordPrompt ? 'Unchanged unless typed' : 'No password'}
+                      placeholder={initial?.requirePasswordPrompt ? 'Unchanged unless typed' : 'Empty password'}
                       className="w-full pl-2.5 pr-8 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)]"
                     />
                     <button
@@ -547,6 +674,31 @@ export function ConnectionModal({
                 </div>
               </div>
 
+              {previewUrl && (
+                <div className="rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] px-2.5 py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] text-[var(--tp-muted)] uppercase tracking-wider">
+                      Backend Connection URL
+                    </div>
+                    <div className="font-mono text-[11px] truncate text-[var(--tp-text)]">
+                      {previewUrl}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(previewUrl).catch(() => {});
+                      setCopiedUrl(true);
+                      setTimeout(() => setCopiedUrl(false), 1500);
+                    }}
+                    className="px-2 py-1 rounded border border-[var(--tp-border)] hover:bg-[var(--tp-elevated)] text-[10px] inline-flex items-center gap-1 shrink-0"
+                  >
+                    {copiedUrl ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                    {copiedUrl ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+              )}
+
               <label className="flex items-center gap-2 text-[11px] text-[var(--tp-muted)] cursor-pointer">
                 <input
                   type="checkbox"
@@ -555,20 +707,20 @@ export function ConnectionModal({
                   className="accent-blue-500"
                 />
                 <Lock className="w-3 h-3" />
-                <span>Ask for password on connect (do not store plaintext password in saved list)</span>
+                <span>Ask for password when opening Workspace</span>
               </label>
 
-              <div className="text-[11px] text-[var(--tp-muted)] font-mono break-all">
-                {getStorageHint()}
+              <div className="text-[11px] text-[var(--tp-muted)] font-mono truncate">
+                Instances Dir: {storagePaths?.instancesDir || storagePaths?.appDataDir}
               </div>
             </div>
           )}
 
-          {/* SQLite Existing File */}
-          {engine === 'sqlite' && (
+          {/* SQLite File Picker */}
+          {isFileEngine && (
             <div>
               <label className="block text-[11px] font-medium text-[var(--tp-muted)] mb-1">
-                Database File
+                SQLite Database File (leave blank to auto-create in AppData)
               </label>
               <div className="flex gap-2">
                 <input
@@ -586,18 +738,18 @@ export function ConnectionModal({
                   onClick={handlePickFile}
                   className="px-2.5 py-1.5 rounded border border-[var(--tp-border)] hover:bg-[var(--tp-elevated)] inline-flex items-center gap-1"
                 >
-                  <FolderOpen className="w-3.5 h-3.5" /> Choose
+                  <FolderOpen className="w-3.5 h-3.5" /> Browse
                 </button>
               </div>
             </div>
           )}
 
-          {/* External Server Form */}
-          {!isEmbedded && engine !== 'sqlite' && (
+          {/* Remote / Docker URL Form */}
+          {!isManagedLocalMode && !isFileEngine && (
             <div className="space-y-3">
               <div>
                 <label className="block text-[11px] font-medium text-[var(--tp-muted)] mb-1">
-                  Connection URL (optional)
+                  Connection URL (optional — auto-fills fields below)
                 </label>
                 <input
                   value={uri}
@@ -639,6 +791,7 @@ export function ConnectionModal({
                   <input
                     value={port}
                     onChange={(e) => setPort(e.target.value)}
+                    placeholder={String(selectedFamily.defaultPort || '')}
                     autoCorrect="off"
                     autoCapitalize="off"
                     autoComplete="off"
@@ -716,6 +869,13 @@ export function ConnectionModal({
             </div>
           )}
 
+          {statusNote && (
+            <div className="rounded p-2.5 bg-blue-500/10 border border-blue-500/30 text-blue-300 flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span>{statusNote}</span>
+            </div>
+          )}
+
           {testResult && (
             <div
               className={`rounded p-2.5 flex items-start gap-2 border ${
@@ -745,31 +905,40 @@ export function ConnectionModal({
 
         {/* Footer */}
         <div className="flex items-center justify-between px-4 py-3 border-t border-[var(--tp-border)] bg-[var(--tp-elevated)] text-xs">
-          <button
-            type="button"
-            onClick={handleTest}
-            disabled={testing}
-            className="px-3 py-1.5 rounded border border-[var(--tp-border)] hover:bg-[var(--tp-surface)] inline-flex items-center gap-1.5"
-          >
-            {testing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            Test
-          </button>
+          {!isManagedLocalMode || initial?.managedInstanceId ? (
+            <button
+              type="button"
+              onClick={handleTest}
+              disabled={testing || saving}
+              className="px-3 py-1.5 rounded border border-[var(--tp-border)] hover:bg-[var(--tp-surface)] inline-flex items-center gap-1.5"
+            >
+              {testing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Test
+            </button>
+          ) : (
+            <span className="text-[11px] text-[var(--tp-muted)]">
+              Starts real <code className="font-mono">{selectedFamily.key}</code> background process
+            </span>
+          )}
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onClose}
+              disabled={saving}
               className="px-3 py-1.5 rounded text-[var(--tp-muted)] hover:text-[var(--tp-text)]"
             >
               Cancel
             </button>
-            <button
-              type="button"
-              onClick={() => handleSubmit(false)}
-              disabled={saving}
-              className="px-3 py-1.5 rounded border border-[var(--tp-border)] hover:bg-[var(--tp-surface)]"
-            >
-              Save
-            </button>
+            {(!isManagedLocalMode || initial) && (
+              <button
+                type="button"
+                onClick={() => handleSubmit(false)}
+                disabled={saving}
+                className="px-3 py-1.5 rounded border border-[var(--tp-border)] hover:bg-[var(--tp-surface)]"
+              >
+                Save
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleSubmit(true)}
@@ -777,7 +946,11 @@ export function ConnectionModal({
               className="px-3.5 py-1.5 rounded tp-accent-btn font-medium inline-flex items-center gap-1.5"
             >
               {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Connect
+              {isManagedLocalMode && !initial
+                ? runtimeInfo?.installed
+                  ? 'Create & Start Server'
+                  : 'Download & Start Server'
+                : 'Connect'}
             </button>
           </div>
         </div>

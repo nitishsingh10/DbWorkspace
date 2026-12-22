@@ -8,8 +8,11 @@ import {
   DiscoveryResult,
   EngineKind,
   ErDiagram,
+  ManagedLocalInstance,
   QueryExecutionResult,
   QueryHistoryItem,
+  RuntimeEngineKind,
+  RuntimeStatusInfo,
   SavedQuery,
   StoragePathsInfo,
   ThemeAppearance,
@@ -26,15 +29,25 @@ import { UpdateCheckOutcome, checkForAppUpdate } from '../services/updaterServic
 import {
   cleanupEmbeddedStorage,
   connectDatabase,
+  createManagedInstance,
+  deleteManagedInstance,
   disconnectDatabase,
   discoverLocalDatabases,
+  downloadRuntime,
   executeDatabaseQuery,
+  fetchManagedInstances,
+  fetchRuntimes,
   getStoragePaths,
   introspectDatabase,
   isPopoutWindow,
+  removeRuntime,
+  restartManagedInstance,
   startMainWindowEngineRpcHost,
-  updateLocalDatabaseAuth,
+  startManagedInstance,
+  stopManagedInstance,
+  updateManagedInstance,
 } from '../engines/engineService';
+import { normalizeEngineKind } from '../engines/sqlDialect';
 import { isTauriEnv, readStore, writeStore } from '../engines/storageBridge';
 
 interface WorkbenchState {
@@ -47,6 +60,9 @@ interface WorkbenchState {
   storagePaths: StoragePathsInfo | null;
   discovery: DiscoveryResult | null;
   scanningDiscovery: boolean;
+  runtimes: RuntimeStatusInfo[];
+  managedInstances: ManagedLocalInstance[];
+  instanceBusyIds: Record<string, boolean>;
   connections: ConnectionProfile[];
   activeConnectionIds: string[];
   focusedConnectionId: string | null;
@@ -72,8 +88,27 @@ interface WorkbenchState {
   setBottomDrawer: (open: boolean, tab?: 'output' | 'history') => void;
   setFocusedConnection: (id: string | null) => void;
 
+  refreshRuntimes: () => Promise<RuntimeStatusInfo[]>;
+  downloadRuntimeEngine: (engine: RuntimeEngineKind) => Promise<void>;
+  removeRuntimeEngine: (engine: RuntimeEngineKind) => Promise<void>;
+  refreshManagedInstances: () => Promise<ManagedLocalInstance[]>;
+  createAndLinkLocalServer: (input: {
+    name: string;
+    engine: RuntimeEngineKind;
+    port?: number;
+    database?: string;
+    username?: string;
+    password?: string;
+    color?: string;
+    requirePasswordPrompt?: boolean;
+  }) => Promise<{ instance: ManagedLocalInstance; profile: ConnectionProfile }>;
+  startServerInstance: (id: string) => Promise<ManagedLocalInstance>;
+  stopServerInstance: (id: string) => Promise<ManagedLocalInstance>;
+  restartServerInstance: (id: string) => Promise<ManagedLocalInstance>;
+  deleteServerInstance: (id: string) => Promise<void>;
+
   saveConnection: (profile: ConnectionProfile, rawPasswordForAuth?: string) => Promise<void>;
-  deleteConnection: (id: string) => Promise<void>;
+  deleteConnection: (id: string, removeManagedData?: boolean) => Promise<void>;
   refreshDiscovery: () => Promise<void>;
   connectToProfile: (
     id: string,
@@ -109,6 +144,8 @@ const POPOUT_STORAGE_PREFIX = 'omni_popout_payload_';
 const STATE_SYNC_CHANNEL =
   typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('omni_workbench_sync') : null;
 
+let runtimePollTimer: ReturnType<typeof setInterval> | null = null;
+
 export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   if (STATE_SYNC_CHANNEL) {
     STATE_SYNC_CHANNEL.onmessage = (ev) => {
@@ -120,6 +157,30 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     };
   }
 
+  const ensureRuntimePolling = () => {
+    if (runtimePollTimer) return;
+    runtimePollTimer = setInterval(async () => {
+      try {
+        const list = await fetchRuntimes();
+        set({ runtimes: list });
+        const busy = list.some(
+          (r) =>
+            r.downloadState &&
+            (r.downloadState.stage === 'resolving' ||
+              r.downloadState.stage === 'downloading' ||
+              r.downloadState.stage === 'extracting')
+        );
+        if (!busy && runtimePollTimer) {
+          clearInterval(runtimePollTimer);
+          runtimePollTimer = null;
+          get().refreshManagedInstances().catch(() => {});
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 450);
+  };
+
   return {
     initialized: false,
     theme: DEFAULT_THEME_CONFIG.appearance,
@@ -130,6 +191,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     storagePaths: null,
     discovery: null,
     scanningDiscovery: false,
+    runtimes: [],
+    managedInstances: [],
+    instanceBusyIds: {},
     connections: [],
     activeConnectionIds: [],
     focusedConnectionId: null,
@@ -148,8 +212,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       if (get().initialized) return;
 
       const [
-        storedConns,
-        storedDiagrams,
+        storedConnsRaw,
+        storedDiagramsRaw,
         storedQueries,
         storedHistory,
         storedThemeRaw,
@@ -164,6 +228,15 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         readStore<boolean>('auto_check_updates', true),
         getStoragePaths(),
       ]);
+
+      const storedConns = (Array.isArray(storedConnsRaw) ? storedConnsRaw : []).map((c) => ({
+        ...c,
+        engine: normalizeEngineKind(c.engine),
+      }));
+      const storedDiagrams = (Array.isArray(storedDiagramsRaw) ? storedDiagramsRaw : []).map((d) => ({
+        ...d,
+        targetEngine: normalizeEngineKind(d.targetEngine),
+      }));
 
       const themeConfig = normalizeThemeConfig(storedThemeRaw);
       applyThemeToDocument(themeConfig);
@@ -191,6 +264,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }
 
       if (!isPopoutWindow()) {
+        get().refreshRuntimes().catch(() => {});
+        get().refreshManagedInstances().catch(() => {});
         get().refreshDiscovery().catch(() => {});
       }
 
@@ -238,6 +313,155 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       })),
     setFocusedConnection: (focusedConnectionId) => set({ focusedConnectionId }),
 
+    refreshRuntimes: async () => {
+      const list = await fetchRuntimes();
+      set({ runtimes: list });
+      const busy = list.some(
+        (r) =>
+          r.downloadState &&
+          (r.downloadState.stage === 'resolving' ||
+            r.downloadState.stage === 'downloading' ||
+            r.downloadState.stage === 'extracting')
+      );
+      if (busy) ensureRuntimePolling();
+      return list;
+    },
+
+    downloadRuntimeEngine: async (engine) => {
+      const res = await downloadRuntime(engine);
+      set({ runtimes: res.runtimes });
+      ensureRuntimePolling();
+    },
+
+    removeRuntimeEngine: async (engine) => {
+      const list = await removeRuntime(engine);
+      set({ runtimes: list });
+      await get().refreshManagedInstances().catch(() => {});
+    },
+
+    refreshManagedInstances: async () => {
+      const list = await fetchManagedInstances();
+      // Keep linked connections' url/port/database synced with live managed instance metadata
+      const byId = new Map(list.map((i) => [i.id, i]));
+      const curConns = get().connections;
+      let changed = false;
+      const syncedConns = curConns.map((c) => {
+        if (!c.managedInstanceId) return c;
+        const inst = byId.get(c.managedInstanceId);
+        if (!inst) return c;
+        if (c.port !== inst.port || c.uri !== inst.url || c.database !== inst.database) {
+          changed = true;
+          return {
+            ...c,
+            host: '127.0.0.1',
+            port: inst.port,
+            database: inst.database,
+            uri: inst.url,
+          };
+        }
+        return c;
+      });
+      set({ managedInstances: list, ...(changed ? { connections: syncedConns } : {}) });
+      if (changed) {
+        writeStore('connections', syncedConns).catch(() => {});
+      }
+      return list;
+    },
+
+    createAndLinkLocalServer: async (input) => {
+      const inst = await createManagedInstance({
+        name: input.name,
+        engine: input.engine,
+        port: input.port,
+        database: input.database,
+        username: input.username,
+        password: input.password,
+        startNow: true,
+      });
+
+      const profile: ConnectionProfile = {
+        id: `conn_${inst.id}`,
+        name: inst.name,
+        engine: inst.engine,
+        color: input.color,
+        host: '127.0.0.1',
+        port: inst.port,
+        database: inst.database,
+        username: inst.username || undefined,
+        password: input.requirePasswordPrompt ? undefined : inst.password || undefined,
+        uri: inst.url,
+        managedInstanceId: inst.id,
+        isEmbedded: false,
+        requirePasswordPrompt: input.requirePasswordPrompt || undefined,
+        createdAt: new Date().toISOString(),
+      };
+
+      const nextConns = [profile, ...get().connections];
+      set({ connections: nextConns });
+      await writeStore('connections', nextConns);
+      await get().refreshManagedInstances();
+      get().refreshDiscovery().catch(() => {});
+      return { instance: inst, profile };
+    },
+
+    startServerInstance: async (id) => {
+      set((s) => ({ instanceBusyIds: { ...s.instanceBusyIds, [id]: true } }));
+      try {
+        const inst = await startManagedInstance(id);
+        await get().refreshManagedInstances();
+        get().refreshDiscovery().catch(() => {});
+        return inst;
+      } finally {
+        set((s) => ({ instanceBusyIds: { ...s.instanceBusyIds, [id]: false } }));
+      }
+    },
+
+    stopServerInstance: async (id) => {
+      set((s) => ({ instanceBusyIds: { ...s.instanceBusyIds, [id]: true } }));
+      try {
+        // Close any active SQL driver sessions bound to this instance first
+        const linkedConns = get().connections.filter((c) => c.managedInstanceId === id);
+        for (const c of linkedConns) {
+          if (get().activeConnectionIds.includes(c.id)) {
+            await get().disconnectProfile(c.id).catch(() => {});
+          }
+        }
+        const inst = await stopManagedInstance(id);
+        await get().refreshManagedInstances();
+        get().refreshDiscovery().catch(() => {});
+        return inst;
+      } finally {
+        set((s) => ({ instanceBusyIds: { ...s.instanceBusyIds, [id]: false } }));
+      }
+    },
+
+    restartServerInstance: async (id) => {
+      set((s) => ({ instanceBusyIds: { ...s.instanceBusyIds, [id]: true } }));
+      try {
+        const inst = await restartManagedInstance(id);
+        await get().refreshManagedInstances();
+        get().refreshDiscovery().catch(() => {});
+        return inst;
+      } finally {
+        set((s) => ({ instanceBusyIds: { ...s.instanceBusyIds, [id]: false } }));
+      }
+    },
+
+    deleteServerInstance: async (id) => {
+      set((s) => ({ instanceBusyIds: { ...s.instanceBusyIds, [id]: true } }));
+      try {
+        const linkedConns = get().connections.filter((c) => c.managedInstanceId === id);
+        for (const c of linkedConns) {
+          await get().deleteConnection(c.id, false).catch(() => {});
+        }
+        await deleteManagedInstance(id, true);
+        await get().refreshManagedInstances();
+        get().refreshDiscovery().catch(() => {});
+      } finally {
+        set((s) => ({ instanceBusyIds: { ...s.instanceBusyIds, [id]: false } }));
+      }
+    },
+
     refreshDiscovery: async () => {
       set({ scanningDiscovery: true });
       try {
@@ -261,35 +485,51 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           }
         }
       } catch {
-        // engine server may be offline in pure static preview
+        // engine server may be offline
       } finally {
         set({ scanningDiscovery: false });
       }
     },
 
     saveConnection: async (profile, rawPasswordForAuth) => {
-      const exists = get().connections.some((c) => c.id === profile.id);
+      let nextProfile = { ...profile, engine: normalizeEngineKind(profile.engine) };
+      if (nextProfile.managedInstanceId) {
+        const effectivePassword =
+          rawPasswordForAuth !== undefined ? rawPasswordForAuth : nextProfile.password;
+        const updatedInst = await updateManagedInstance(nextProfile.managedInstanceId, {
+          name: nextProfile.name,
+          port: nextProfile.port,
+          database: nextProfile.database,
+          username: nextProfile.username ?? '',
+          password: effectivePassword ?? '',
+        });
+        nextProfile = {
+          ...nextProfile,
+          host: '127.0.0.1',
+          port: updatedInst.port,
+          database: updatedInst.database,
+          uri: updatedInst.url,
+        };
+        await get().refreshManagedInstances().catch(() => {});
+      }
+
+      const exists = get().connections.some((c) => c.id === nextProfile.id);
       const next = exists
-        ? get().connections.map((c) => (c.id === profile.id ? profile : c))
-        : [profile, ...get().connections];
+        ? get().connections.map((c) => (c.id === nextProfile.id ? nextProfile : c))
+        : [nextProfile, ...get().connections];
       set({ connections: next });
       await writeStore('connections', next);
-      if (profile.isEmbedded) {
-        const authPassword = rawPasswordForAuth !== undefined ? rawPasswordForAuth : profile.password;
-        if (exists || profile.username?.trim() || authPassword) {
-          await updateLocalDatabaseAuth({
-            ...profile,
-            password: authPassword,
-          }).catch(() => {});
-        }
-      }
     },
 
-    deleteConnection: async (id) => {
+    deleteConnection: async (id, removeManagedData = true) => {
       const target = get().connections.find((c) => c.id === id);
       if (target) {
         await disconnectDatabase(target).catch(() => {});
         await cleanupEmbeddedStorage(target).catch(() => {});
+        if (removeManagedData && target.managedInstanceId) {
+          await deleteManagedInstance(target.managedInstanceId, true).catch(() => {});
+          await get().refreshManagedInstances().catch(() => {});
+        }
       }
       const next = get().connections.filter((c) => c.id !== id);
       const activeIds = get().activeConnectionIds.filter((x) => x !== id);
@@ -349,6 +589,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           details: meta.serverVersion,
         });
 
+        await get().refreshManagedInstances().catch(() => {});
         get().refreshDiscovery().catch(() => {});
         return meta;
       } catch (err) {
@@ -493,12 +734,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       STATE_SYNC_CHANNEL?.postMessage({ type: 'SYNC_DIAGRAMS', diagrams: next });
     },
 
-    createBlankDiagram: async (name, connectionId, engine = 'embedded_mysql') => {
+    createBlankDiagram: async (name, connectionId, engine = 'mysql') => {
       const diagram: ErDiagram = {
         id: `diag_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
         name,
         connectionId,
-        targetEngine: engine,
+        targetEngine: normalizeEngineKind(engine),
         displayMode: 'all',
         tables: [],
         notes: [],

@@ -82,9 +82,9 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
 
   const [sqlText, setSqlText] = useState<string>(
     params.initialSql ??
-      (activeConn?.engine === 'embedded_document' || activeConn?.engine === 'mongo'
+      (activeConn?.engine === 'mongo'
         ? 'show collections;'
-        : activeConn?.engine === 'embedded_kv' || activeConn?.engine === 'redis'
+        : activeConn?.engine === 'redis'
           ? 'PING'
           : '')
   );
@@ -113,7 +113,7 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
     const baseDialect =
       d === 'mysql'
         ? MySQL
-        : d === 'postgresql' || d === 'duckdb'
+        : d === 'postgresql'
           ? PostgreSQL
           : d === 'sqlite'
             ? SQLite
@@ -187,9 +187,9 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
     if (!toRun.trim()) return;
     if (mode === 'explain') {
       const prefix =
-        activeConn.engine === 'embedded_sqlite' || activeConn.engine === 'sqlite'
+        activeConn.engine === 'sqlite'
           ? 'EXPLAIN QUERY PLAN '
-          : activeConn.engine === 'embedded_postgres' || activeConn.engine === 'postgres'
+          : activeConn.engine === 'postgres'
             ? 'EXPLAIN ANALYZE '
             : 'EXPLAIN ';
       toRun = `${prefix}${toRun.trim()}`;

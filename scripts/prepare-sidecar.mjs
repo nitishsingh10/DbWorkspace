@@ -10,12 +10,9 @@ const BINARIES_DIR = path.join(TAURI_DIR, 'binaries');
 const ENGINE_DIST_DIR = path.join(TAURI_DIR, 'engine-dist');
 
 const ENGINE_DEPS = [
-  '@duckdb/node-api',
-  '@electric-sql/pglite',
   'ioredis',
   'mongodb',
   'mssql',
-  'mysql-wasm',
   'mysql2',
   'pg',
 ];

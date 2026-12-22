@@ -9,115 +9,32 @@ import {
   TableMeta,
 } from '../types/workbench';
 
+export function normalizeEngineKind(engine: string | undefined): EngineKind {
+  switch (engine) {
+    case 'embedded_mysql':
+      return 'mysql';
+    case 'embedded_postgres':
+      return 'postgres';
+    case 'embedded_document':
+      return 'mongo';
+    case 'embedded_kv':
+      return 'redis';
+    case 'embedded_sqlite':
+      return 'sqlite';
+    case 'mariadb':
+    case 'postgres':
+    case 'mongo':
+    case 'sqlite':
+    case 'mssql':
+    case 'redis':
+    case 'mysql':
+      return engine;
+    default:
+      return 'mysql';
+  }
+}
+
 export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
-  embedded_mysql: {
-    label: 'MySQL (Local Inbuilt)',
-    shortLabel: 'MySQL Local',
-    category: 'embedded',
-    family: 'relational',
-    queryLanguage: 'sql',
-    sqlDialect: 'mysql',
-    supportsSchemas: true,
-    supportsTables: true,
-    supportsViews: true,
-    supportsFunctions: true,
-    supportsProcedures: true,
-    supportsTriggers: true,
-    supportsForeignKeys: true,
-    supportsDiagrams: true,
-    supportsExplain: true,
-    accentColor: '#3b82f6',
-  },
-  embedded_postgres: {
-    label: 'PostgreSQL (Local Inbuilt)',
-    shortLabel: 'PGSQL Local',
-    category: 'embedded',
-    family: 'relational',
-    queryLanguage: 'sql',
-    sqlDialect: 'postgresql',
-    supportsSchemas: true,
-    supportsTables: true,
-    supportsViews: true,
-    supportsFunctions: true,
-    supportsProcedures: true,
-    supportsTriggers: true,
-    supportsForeignKeys: true,
-    supportsDiagrams: true,
-    supportsExplain: true,
-    accentColor: '#38bdf8',
-  },
-  embedded_sqlite: {
-    label: 'SQLite (Local Inbuilt)',
-    shortLabel: 'SQLite Local',
-    category: 'embedded',
-    family: 'relational',
-    queryLanguage: 'sql',
-    sqlDialect: 'sqlite',
-    supportsSchemas: false,
-    supportsTables: true,
-    supportsViews: true,
-    supportsFunctions: false,
-    supportsProcedures: false,
-    supportsTriggers: true,
-    supportsForeignKeys: true,
-    supportsDiagrams: true,
-    supportsExplain: true,
-    accentColor: '#34d399',
-  },
-  embedded_duckdb: {
-    label: 'DuckDB (Local Inbuilt)',
-    shortLabel: 'DuckDB Local',
-    category: 'embedded',
-    family: 'analytical',
-    queryLanguage: 'sql',
-    sqlDialect: 'duckdb',
-    supportsSchemas: true,
-    supportsTables: true,
-    supportsViews: true,
-    supportsFunctions: true,
-    supportsProcedures: false,
-    supportsTriggers: false,
-    supportsForeignKeys: true,
-    supportsDiagrams: true,
-    supportsExplain: true,
-    accentColor: '#fbbf24',
-  },
-  embedded_document: {
-    label: 'MongoDB (Local Inbuilt)',
-    shortLabel: 'Mongo Local',
-    category: 'embedded',
-    family: 'document',
-    queryLanguage: 'document',
-    sqlDialect: 'none',
-    supportsSchemas: false,
-    supportsTables: true,
-    supportsViews: false,
-    supportsFunctions: false,
-    supportsProcedures: false,
-    supportsTriggers: false,
-    supportsForeignKeys: false,
-    supportsDiagrams: false,
-    supportsExplain: false,
-    accentColor: '#22c55e',
-  },
-  embedded_kv: {
-    label: 'Redis / KV (Local Inbuilt)',
-    shortLabel: 'KV Local',
-    category: 'embedded',
-    family: 'kv',
-    queryLanguage: 'kv',
-    sqlDialect: 'none',
-    supportsSchemas: false,
-    supportsTables: true,
-    supportsViews: false,
-    supportsFunctions: false,
-    supportsProcedures: false,
-    supportsTriggers: false,
-    supportsForeignKeys: false,
-    supportsDiagrams: false,
-    supportsExplain: false,
-    accentColor: '#ef4444',
-  },
   mysql: {
     label: 'MySQL',
     shortLabel: 'MySQL',
@@ -253,7 +170,7 @@ export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
 };
 
 export function getEngineCapabilities(engine: EngineKind): EngineCapabilities {
-  return ENGINE_CAPABILITIES[engine];
+  return ENGINE_CAPABILITIES[normalizeEngineKind(engine)] ?? ENGINE_CAPABILITIES.mysql;
 }
 
 export function quoteIdent(name: string, engine: EngineKind): string {
@@ -325,21 +242,6 @@ export function getCommonDataTypes(engine: EngineKind): string[] {
       'DATE',
       'DATETIME2',
       'VARBINARY(MAX)',
-    ];
-  }
-  if (d === 'duckdb') {
-    return [
-      'INTEGER',
-      'BIGINT',
-      'DOUBLE',
-      'DECIMAL(10,2)',
-      'VARCHAR',
-      'BOOLEAN',
-      'DATE',
-      'TIMESTAMP',
-      'UUID',
-      'JSON',
-      'BLOB',
     ];
   }
   // PostgreSQL / default
@@ -427,7 +329,7 @@ export function generateCreateTableSql(table: TableMeta, engine: EngineKind): st
     const refTable = qualifyTable(fk.referencedSchema || table.schema, fk.referencedTable, engine);
     let fkLine = `  CONSTRAINT ${quoteIdent(fkName, engine)} FOREIGN KEY (${quoteIdent(fk.columnName, engine)}) REFERENCES ${refTable}(${quoteIdent(fk.referencedColumn, engine)})`;
     if (fk.onDelete) fkLine += ` ON DELETE ${fk.onDelete}`;
-    if (fk.onUpdate && dialect !== 'duckdb') fkLine += ` ON UPDATE ${fk.onUpdate}`;
+    if (fk.onUpdate) fkLine += ` ON UPDATE ${fk.onUpdate}`;
     lines.push(fkLine);
   }
 
@@ -544,17 +446,6 @@ export function generateAlterTableSql(
       statements.push(
         `ALTER TABLE ${currentFull} ALTER COLUMN ${quoteIdent(newCol.name, engine)} ${newCol.dataType} ${newCol.nullable ? 'NULL' : 'NOT NULL'};`
       );
-    } else if (dialect === 'duckdb') {
-      if (typeChanged) {
-        statements.push(
-          `ALTER TABLE ${currentFull} ALTER COLUMN ${quoteIdent(newCol.name, engine)} TYPE ${newCol.dataType};`
-        );
-      }
-      if (nullChanged) {
-        statements.push(
-          `ALTER TABLE ${currentFull} ALTER COLUMN ${quoteIdent(newCol.name, engine)} ${newCol.nullable ? 'DROP NOT NULL' : 'SET NOT NULL'};`
-        );
-      }
     } else if (dialect === 'sqlite') {
       statements.push(
         `-- Note: SQLite ALTER TABLE has limited column modification; consider recreating table if changing type/constraints on "${newCol.name}".`
@@ -647,9 +538,6 @@ export function generateRoutineDdl(routine: RoutineMeta, engine: EngineKind): st
         const pname = p.name.startsWith('@') ? p.name : `@${p.name}`;
         return `${pname} ${p.dataType}${p.mode === 'OUT' ? ' OUTPUT' : ''}`;
       }
-      if (dialect === 'duckdb') {
-        return p.name;
-      }
       return `${p.mode ? `${p.mode} ` : ''}${p.name} ${p.dataType}`;
     })
     .join(', ');
@@ -691,10 +579,6 @@ export function generateRoutineDdl(routine: RoutineMeta, engine: EngineKind): st
       return `CREATE OR ALTER PROCEDURE ${full} ${paramsSql}\nAS\nBEGIN\n${body}\nEND;`;
     }
     return `CREATE OR ALTER FUNCTION ${full}(${paramsSql})\nRETURNS ${routine.returnType || 'NVARCHAR(255)'}\nAS\nBEGIN\n${body}\nEND;`;
-  }
-
-  if (dialect === 'duckdb') {
-    return `CREATE OR REPLACE MACRO ${full}(${paramsSql}) AS (${routine.definition.trim()});`;
   }
 
   return routine.definition;

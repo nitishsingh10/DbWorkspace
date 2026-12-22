@@ -1,8 +1,8 @@
 <div align="center">
   <img src="./src/assets/logo.png" alt="DbWorkspace Logo" width="88" height="88" />
   <h1>DbWorkspace</h1>
-  <p><strong>Free, open-source universal database studio for learning & everyday SQL / NoSQL.</strong></p>
-  <p>Zero-setup local databases (MySQL, PostgreSQL, MongoDB, SQLite, DuckDB, Redis) plus remote server connections — in one clean desktop workspace.</p>
+  <p><strong>Free, open-source universal database studio for learning &amp; local development.</strong></p>
+  <p>Download and run real MySQL, PostgreSQL, MongoDB, and Redis server processes in the background with real ports and connection URLs — or connect to Docker and remote databases.</p>
   <p>
     <a href="https://github.com/nitishsingh10/DbWorkspace/releases/latest"><strong>Download Latest Release</strong></a> •
     <a href="#features">Features</a> •
@@ -15,49 +15,53 @@
 
 ## Features
 
-- **Zero-Install Local Engines**: Start practicing SQL, NoSQL, analytical queries, and key-value commands immediately without installing database servers:
-  - **MySQL 9.7 (Inbuilt)**, **PostgreSQL 19 / PGlite (Inbuilt)**, **MongoDB Document Store (Inbuilt)**
-  - **Others**: **SQLite**, **DuckDB**, **Redis / KV (Inbuilt)**
-- **Remote Server Support**: Connect to external **MySQL**, **MariaDB**, **PostgreSQL**, **MongoDB**, **SQL Server**, **SQLite**, and **Redis** instances.
-- **Clean Multi-Window Studio**: Open multiple query editors, table grids, schema designers, and interactive ER diagrams side by side or detach panels into separate windows.
-- **Table Data & Structure Toggle**: Browse, filter, edit, insert, and export table rows or alter columns, indexes, foreign keys, and triggers inside a unified view.
-- **Views, Functions & Stored Procedures**: Syntax-highlighted editor (`⌘+Enter` to run) with interactive routine execution and multi-statement `DELIMITER` / `$$` support.
-- **Custom Themes**: Pick curated dark/light presets (*Midnight Charcoal*, *Crisp Paper*, *Nordic Slate*, *Tokyo Ink*, *Warm Espresso*, *Soft Sage*) or customize every color, corner style, density, and SQL font size.
-- **Built-in Updates**: Checks GitHub Releases on startup (toggleable) or anytime via the **About & Updates** button.
+- **Real Background Database Servers (Download Inside App)**:
+  - **MySQL (Default / Latest LTS)** from official MySQL CDN (`mysqld`)
+  - **PostgreSQL** (`postgres` + `initdb`)
+  - **MongoDB** (`mongod`)
+  - **Redis** (`redis-server`), plus local **SQLite** files (`node:sqlite`)
+  - Each managed local server runs as an actual background OS process bound to `127.0.0.1:<port>` with configurable username, password, database name, start/stop/restart controls, server logs, and a one-click copyable connection URL (`mysql://user:pass@127.0.0.1:3306/local_db`).
+- **Docker &amp; External Auto-Discovery**: Automatically detects running Docker DB containers and local database servers on startup, plus direct connection via URL (`mysql://`, `postgres://`, `mongodb://`, `mssql://`, `redis://`).
+- **Multi-Window Workbench Studio**: Open multiple query editors, table grids, schema designers, views/functions/procedures editors, SQL/CSV import wizard, and interactive ER diagrams side by side or detached into separate windows.
+- **Custom Themes**: Curated dark/light themes plus full color, radius, density, and editor font size controls.
+- **Built-in Updates**: Checks GitHub Releases on startup (toggleable) or anytime via **About &amp; Updates**.
 
-## Download & Install
+## Download &amp; Install
 
-Grab the installer for your OS from the **[Latest Releases](https://github.com/nitishsingh10/DbWorkspace/releases/latest)** page:
+Grab the installer for your OS from **[Latest Releases](https://github.com/nitishsingh10/DbWorkspace/releases/latest)**:
 
-- **macOS (Apple Silicon & Intel)**: `.dmg`
+- **macOS (Apple Silicon &amp; Intel)**: `.dmg`
 - **Windows (x64)**: `.exe` / `.msi`
 - **Linux (x64)**: `.AppImage` / `.deb`
 
 > **First launch note (unsigned open-source builds):**
-> - **macOS**: If Gatekeeper warns on first open, right-click `DbWorkspace.app` → **Open** (or allow via *System Settings → Privacy & Security → Open Anyway*).
+> - **macOS**: After dragging `DbWorkspace.app` to Applications, if macOS says it is damaged/unverified, remove the browser download quarantine flag once in Terminal:
+>   ```bash
+>   xattr -cr /Applications/DbWorkspace.app
+>   ```
 > - **Windows**: Click **More info → Run anyway** in Microsoft Defender SmartScreen.
 
 ## Local Storage
 
-All connection profiles, ER diagrams, theme preferences, and inbuilt local database files stay strictly on your machine:
+Downloaded server runtimes, isolated database instances, connection profiles, and ER diagrams stay locally on your machine:
 
-- **macOS**: `~/Library/Application Support/com.nitishsingh.dbworkspace/embedded_dbs/`
-- **Windows**: `%APPDATA%\com.nitishsingh.dbworkspace\embedded_dbs\`
-- **Linux**: `~/.local/share/com.nitishsingh.dbworkspace/embedded_dbs/`
+- **macOS**: `~/Library/Application Support/com.nitishsingh.dbworkspace/` (`runtimes/`, `instances/`)
+- **Windows**: `%APPDATA%\com.nitishsingh.dbworkspace\` (`runtimes\`, `instances\`)
+- **Linux**: `~/.local/share/com.nitishsingh.dbworkspace/` (`runtimes/`, `instances/`)
 
 ## Development
 
 ### Prerequisites
-- **Node.js 22+** (Node 24 recommended for native `node:sqlite`)
+- **Node.js 24+**
 - **pnpm 10+**
-- **Rust toolchain** (only needed for building Tauri desktop bundles)
+- **Rust toolchain** (for Tauri desktop bundles)
 
-### Run Locally (Web + Local Engine Server)
+### Run Locally (Web + Engine Server)
 ```bash
 pnpm install
 pnpm dev
 ```
-This launches the local Node database engine server on `127.0.0.1:4310` and the UI on `http://localhost:1420/`.
+This launches the local Node engine &amp; process manager on `127.0.0.1:4310` and the UI on `http://localhost:1420/`.
 
 ### Build Standalone Desktop Installer
 ```bash
@@ -66,18 +70,9 @@ pnpm build:desktop
 
 ## Publishing a New Update (Maintainers)
 
-1. Generate your Tauri updater keypair once:
+1. Bump `"version"` consistently in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`.
+2. Tag and push to trigger GitHub Actions multi-OS builds &amp; `latest.json` updater generation:
    ```bash
-   pnpm tauri signer generate -w ~/.tauri/dbworkspace.key
+   git tag v0.2.0
+   git push origin main v0.2.0
    ```
-   Put your public key into `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`) and add the private key to GitHub Repository Secrets as `TAURI_SIGNING_PRIVATE_KEY` (plus `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if password-protected).
-2. Bump `"version"` consistently in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`.
-3. Tag and push to trigger GitHub Actions multi-OS builds & `latest.json` updater generation:
-   ```bash
-   git tag v0.1.0
-   git push origin main v0.1.0
-   ```
-
-## License
-
-Released under the [MIT License](./LICENSE).

@@ -1,17 +1,63 @@
 export type EngineKind =
-  | 'embedded_mysql'
-  | 'embedded_postgres'
-  | 'embedded_sqlite'
-  | 'embedded_duckdb'
-  | 'embedded_document'
-  | 'embedded_kv'
   | 'mysql'
-  | 'mariadb'
   | 'postgres'
   | 'mongo'
+  | 'mariadb'
   | 'sqlite'
   | 'mssql'
   | 'redis';
+
+export type RuntimeEngineKind = 'mysql' | 'postgres' | 'mongo' | 'redis';
+
+export interface RuntimeDownloadState {
+  engine: RuntimeEngineKind;
+  stage: 'resolving' | 'downloading' | 'extracting' | 'ready' | 'error';
+  version: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  speedBps: number;
+  message: string;
+  error?: string | null;
+}
+
+export interface RuntimeStatusInfo {
+  engine: RuntimeEngineKind;
+  label: string;
+  shortLabel: string;
+  isDefault: boolean;
+  defaultPort: number;
+  approxSizeMb: number;
+  sourceLabel: string;
+  installed: boolean;
+  activeSource: 'portable' | 'system' | null;
+  installedVersion: string | null;
+  binPath: string | null;
+  systemAvailable: boolean;
+  systemBinPath: string | null;
+  downloadState: RuntimeDownloadState | null;
+  runtimesDir: string;
+}
+
+export interface ManagedLocalInstance {
+  id: string;
+  name: string;
+  engine: RuntimeEngineKind;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  runtimeSource?: string;
+  dataDir: string;
+  logFile: string;
+  pid: number | null;
+  status: 'running' | 'stopped';
+  runtimeInstalled: boolean;
+  runtimeBinPath: string | null;
+  url: string;
+  lastError?: string | null;
+  createdAt: string;
+}
 
 export type ThemeAppearance = 'dark' | 'light';
 export type ThemeRadius = 'sharp' | 'balanced' | 'rounded';
@@ -35,6 +81,9 @@ export interface WorkbenchThemeConfig {
 
 export interface StoragePathsInfo {
   appDataDir: string;
+  runtimesDir?: string;
+  instancesDir?: string;
+  sqliteDir?: string;
   embeddedDbDir: string;
 }
 
@@ -44,9 +93,9 @@ export interface EngineCapabilities {
   label: string;
   shortLabel: string;
   category: 'embedded' | 'external';
-  family: 'relational' | 'analytical' | 'document' | 'kv';
+  family: 'relational' | 'document' | 'kv';
   queryLanguage: QueryLanguage;
-  sqlDialect: 'postgresql' | 'mysql' | 'sqlite' | 'tsql' | 'duckdb' | 'none';
+  sqlDialect: 'postgresql' | 'mysql' | 'sqlite' | 'tsql' | 'none';
   supportsSchemas: boolean;
   supportsTables: boolean;
   supportsViews: boolean;
@@ -73,6 +122,7 @@ export interface ConnectionProfile {
   filePath?: string;
   ssl?: boolean;
   uri?: string;
+  managedInstanceId?: string;
   isEmbedded: boolean;
   requirePasswordPrompt?: boolean;
   createdAt: string;

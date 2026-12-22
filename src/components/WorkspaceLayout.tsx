@@ -219,7 +219,7 @@ function WorkbenchWatermark(_props: IWatermarkPanelProps) {
               const d = await createBlankDiagram(
                 `Diagram ${diagrams.length + 1}`,
                 targetConn?.id,
-                targetConn?.engine ?? 'embedded_mysql'
+                targetConn?.engine ?? 'mysql'
               );
               openPanel({
                 panelId: `diagram_${d.id}`,

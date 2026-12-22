@@ -198,7 +198,13 @@ function matchProcess(comm, pid, out) {
   }
 }
 
-export async function discoverLocalDatabases(activeProfilesMap) {
+export async function discoverLocalDatabases(activeProfilesMap, managedInstances = []) {
+  const runningManagedPorts = new Set(
+    managedInstances.filter((i) => i.status === 'running').map((i) => Number(i.port))
+  );
+  const runningManagedPids = new Set(
+    managedInstances.filter((i) => i.status === 'running' && i.pid).map((i) => Number(i.pid))
+  );
   const [dockerRes, processes, portHits] = await Promise.all([
     scanDockerContainers(),
     scanOsProcesses(),
@@ -234,11 +240,14 @@ export async function discoverLocalDatabases(activeProfilesMap) {
     coveredPorts.add(c.port);
   }
 
-  // 2. Add open localhost ports (linking with native OS process if present)
+  // 2. Add open localhost ports (excluding our own managed local server ports)
   for (const hit of portHits) {
-    if (!hit || coveredPorts.has(hit.port)) continue;
+    if (!hit || coveredPorts.has(hit.port) || runningManagedPorts.has(hit.port)) continue;
     const matchingProcIdx = processes.findIndex(
-      (p, idx) => !matchedProcs.has(idx) && (p.engine === hit.engine || (hit.engine === 'mysql' && p.engine === 'mariadb'))
+      (p, idx) =>
+        !matchedProcs.has(idx) &&
+        !runningManagedPids.has(p.pid) &&
+        (p.engine === hit.engine || (hit.engine === 'mysql' && p.engine === 'mariadb'))
     );
     const proc = matchingProcIdx >= 0 ? processes[matchingProcIdx] : null;
     if (proc) matchedProcs.add(matchingProcIdx);
@@ -260,9 +269,9 @@ export async function discoverLocalDatabases(activeProfilesMap) {
     coveredPorts.add(hit.port);
   }
 
-  // 3. Add any native OS DB processes not listening on standard scanned ports
+  // 3. Add any external native OS DB processes not listening on standard scanned ports
   processes.forEach((proc, idx) => {
-    if (matchedProcs.has(idx)) return;
+    if (matchedProcs.has(idx) || runningManagedPids.has(proc.pid)) return;
     detected.push({
       id: `proc_${proc.engine}_${proc.pid || idx}`,
       engine: proc.engine,

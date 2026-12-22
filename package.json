@@ -1,7 +1,7 @@
 {
   "name": "dbworkspace",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n ENGINE,UI -c cyan,green \"node server/index.mjs\" \"vite\"",
@@ -20,9 +20,6 @@
     "@codemirror/state": "^6.5.2",
     "@codemirror/theme-one-dark": "^6.1.2",
     "@codemirror/view": "^6.36.0",
-    "@duckdb/duckdb-wasm": "^1.33.1-dev57.0",
-    "@duckdb/node-api": "2.0.1-r.1",
-    "@electric-sql/pglite": "^0.6.1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-fs": "^2.8.0",
@@ -36,7 +33,6 @@
     "lucide-react": "^1.84.0",
     "mongodb": "^7.9.1",
     "mssql": "^12.8.3",
-    "mysql-wasm": "^0.4.0",
     "mysql2": "^3.26.0",
     "pg": "^8.23.1",
     "react": "^19.1.0",

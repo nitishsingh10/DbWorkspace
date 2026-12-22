@@ -70,6 +70,7 @@ async function connectMysql(profile) {
     password: connInfo.password || '',
     database: connInfo.database || undefined,
     ssl: connInfo.ssl ? { rejectUnauthorized: false } : undefined,
+    allowPublicKeyRetrieval: true,
     connectTimeout: 8000,
   };
   const pool = mysql.createPool(opts);
@@ -254,31 +255,39 @@ async function introspectMysql(session, targetDb) {
   };
 }
 
-async function executeMysql(session, sql) {
+async function executeMysql(session, sql, targetSchema) {
   const totalStart = performance.now();
   const statements = splitSqlStatements(sql);
   const resultSets = [];
   const messages = [];
 
-  for (const stmt of statements) {
-    const stStart = performance.now();
-    const [rowsOrHeader, fields] = await session.pool.query({ sql: stmt, rowsAsArray: true });
-    const dur = Math.round(performance.now() - stStart);
-
-    if (Array.isArray(fields) && fields.length > 0 && Array.isArray(rowsOrHeader)) {
-      const columns = fields.map((f) => ({
-        name: f.name,
-        dataType: formatMysqlFieldType(f.columnType, f.encoding),
-        tableName: f.table || null,
-      }));
-      const rows = rowsOrHeader.map((r) => r.map(normalizeVal));
-      messages.push(`Returned ${rows.length} row(s) in ${dur} ms`);
-      resultSets.push({ columns, rows, affectedRows: 0, statement: stmt, durationMs: dur });
-    } else {
-      const affected = Number(rowsOrHeader?.affectedRows ?? 0);
-      messages.push(`Statement executed (${affected} row(s) affected) in ${dur} ms`);
-      resultSets.push({ columns: [], rows: [], affectedRows: affected, statement: stmt, durationMs: dur });
+  const conn = await session.pool.getConnection();
+  try {
+    if (targetSchema) {
+      await conn.query(`USE \`${String(targetSchema).replace(/`/g, '``')}\``).catch(() => {});
     }
+    for (const stmt of statements) {
+      const stStart = performance.now();
+      const [rowsOrHeader, fields] = await conn.query({ sql: stmt, rowsAsArray: true });
+      const dur = Math.round(performance.now() - stStart);
+
+      if (Array.isArray(fields) && fields.length > 0 && Array.isArray(rowsOrHeader)) {
+        const columns = fields.map((f) => ({
+          name: f.name,
+          dataType: formatMysqlFieldType(f.columnType, f.encoding),
+          tableName: f.table || null,
+        }));
+        const rows = rowsOrHeader.map((r) => r.map(normalizeVal));
+        messages.push(`Returned ${rows.length} row(s) in ${dur} ms`);
+        resultSets.push({ columns, rows, affectedRows: 0, statement: stmt, durationMs: dur });
+      } else {
+        const affected = Number(rowsOrHeader?.affectedRows ?? 0);
+        messages.push(`Statement executed (${affected} row(s) affected) in ${dur} ms`);
+        resultSets.push({ columns: [], rows: [], affectedRows: affected, statement: stmt, durationMs: dur });
+      }
+    }
+  } finally {
+    conn.release();
   }
   return { resultSets, totalDurationMs: Math.round(performance.now() - totalStart), messages };
 }
@@ -795,10 +804,10 @@ export async function introspectExternal(profile, targetDb) {
   if (s.kind === 'redis') return introspectRedis(s);
 }
 
-export async function executeExternal(profile, sql) {
+export async function executeExternal(profile, sql, targetSchema) {
   const s = pools.get(profile.id);
   if (!s) throw new Error('Connection is not open');
-  if (s.kind === 'mysql') return executeMysql(s, sql);
+  if (s.kind === 'mysql') return executeMysql(s, sql, targetSchema);
   if (s.kind === 'postgres') return executePostgres(s, sql);
   if (s.kind === 'mongo') return executeMongo(s, sql);
   if (s.kind === 'mssql') return executeMssql(s, sql);
