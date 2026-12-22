@@ -1,6 +1,6 @@
 [package]
 name = "db-workspace"
-version = "0.1.0"
+version = "0.1.1"
 description = "Free open-source universal database workbench IDE"
 authors = ["Nitish Singh"]
 edition = "2021"

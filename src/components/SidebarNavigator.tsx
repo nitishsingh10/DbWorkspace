@@ -1,16 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Check,
   ChevronDown,
   ChevronRight,
-  Copy,
   Cpu,
   Database,
   Eye,
   FolderOpen,
   FunctionSquare,
   Network,
-  Plug,
   Plus,
   RefreshCw,
   Search,
@@ -35,11 +32,9 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
     metadataByConn,
     diagrams,
     storagePaths,
-    tcpBridges,
     setFocusedConnection,
     connectToProfile,
     refreshSchema,
-    toggleTcpBridge,
     executeSqlForConnection,
     openPanel,
     createBlankDiagram,
@@ -49,7 +44,6 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
   const [filter, setFilter] = useState('');
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
-  const [copiedBridgeId, setCopiedBridgeId] = useState<string | null>(null);
 
   const toggle = (key: string, defaultOpen = true) => {
     setExpandedKeys((prev) => {
@@ -200,6 +194,10 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter..."
+            autoCorrect="off"
+            autoCapitalize="off"
+            autoComplete="off"
+            spellCheck={false}
             className="w-full pl-6 pr-2 py-1 text-xs rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] focus:outline-none"
           />
         </div>
@@ -251,26 +249,6 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
                   <span className="font-semibold truncate">{conn.name}</span>
                 </div>
                 <div className="flex items-center gap-0.5">
-                  {(conn.engine === 'embedded_mysql' || conn.engine === 'embedded_postgres') && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleTcpBridge(conn.id, !tcpBridges[conn.id]?.running).catch(() => {});
-                      }}
-                      title={
-                        tcpBridges[conn.id]?.running
-                          ? `Stop External Backend TCP (${tcpBridges[conn.id].port})`
-                          : 'Expose TCP Port for External Backends'
-                      }
-                      className={`p-0.5 transition ${
-                        tcpBridges[conn.id]?.running
-                          ? 'text-sky-400 hover:text-rose-400'
-                          : 'opacity-0 group-hover:opacity-100 text-[var(--tp-muted)] hover:text-sky-400'
-                      }`}
-                    >
-                      <Plug className="w-3 h-3" />
-                    </button>
-                  )}
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -285,39 +263,6 @@ export function SidebarNavigator({ onNewConnection }: SidebarNavigatorProps) {
                   </button>
                 </div>
               </div>
-
-              {tcpBridges[conn.id]?.running && (
-                <div className="mx-1.5 px-2 py-1 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] flex items-center justify-between gap-1 text-[10px] font-mono text-[var(--tp-muted)]">
-                  <span
-                    className="truncate text-sky-400"
-                    title={tcpBridges[conn.id].uri}
-                  >
-                    TCP :{tcpBridges[conn.id].port}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(tcpBridges[conn.id].uri).catch(() => {});
-                      setCopiedBridgeId(conn.id);
-                      setTimeout(() => setCopiedBridgeId(null), 1500);
-                    }}
-                    className="inline-flex items-center gap-0.5 text-[var(--tp-text)] hover:text-sky-400 shrink-0"
-                    title={`Copy ${tcpBridges[conn.id].uri}`}
-                  >
-                    {copiedBridgeId === conn.id ? (
-                      <>
-                        <Check className="w-2.5 h-2.5 text-emerald-400" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-2.5 h-2.5" />
-                        <span>URI</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
 
               {connOpen && meta && (
                 <div className="pl-2.5 space-y-0.5">

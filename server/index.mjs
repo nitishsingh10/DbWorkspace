@@ -14,14 +14,6 @@ import {
 import { discoverLocalDatabases } from './discover.mjs';
 import { saveLocalAuth, verifyOrInitLocalAuth } from './localAuth.mjs';
 import {
-  getAllTcpBridgeStatuses,
-  getExposedTcpPortsSet,
-  isTcpBridgeSupported,
-  startTcpBridge,
-  stopAllTcpBridges,
-  stopTcpBridge,
-} from './tcpServers.mjs';
-import {
   closeEmbeddedMysql,
   executeEmbeddedMysql,
   introspectEmbeddedMysql,
@@ -144,19 +136,10 @@ async function connectByProfile(profile) {
       break;
   }
   activeProfiles.set(profile.id, profile);
-  if (isTcpBridgeSupported(profile.engine) && profile.exposeTcpPort) {
-    try {
-      const bridge = await startTcpBridge(profile);
-      console.log(`[TCP Bridge] Exposing "${profile.name}" on ${bridge.host}:${bridge.port}`);
-    } catch (err) {
-      console.warn(`[TCP Bridge] Could not bind port for "${profile.name}": ${err?.message || err}`);
-    }
-  }
   return meta;
 }
 
 async function disconnectById(connectionId) {
-  await stopTcpBridge(connectionId).catch(() => {});
   const p = activeProfiles.get(connectionId);
   activeProfiles.delete(connectionId);
   if (!p) return;
@@ -273,16 +256,12 @@ const server = http.createServer(async (req, res) => {
         dataDir: DATA_DIR,
         embeddedDbDir: EMBEDDED_DB_DIR,
         activeConnectionIds: Array.from(activeProfiles.keys()),
-        tcpBridges: getAllTcpBridgeStatuses(),
       });
     }
 
     if (url.pathname === '/api/discover') {
-      const result = await discoverLocalDatabases(activeProfiles, getExposedTcpPortsSet());
-      return sendJson(res, 200, {
-        ...result,
-        tcpBridges: getAllTcpBridgeStatuses(),
-      });
+      const result = await discoverLocalDatabases(activeProfiles);
+      return sendJson(res, 200, result);
     }
 
     if (url.pathname === '/api/storage-info') {
@@ -335,24 +314,6 @@ const server = http.createServer(async (req, res) => {
         activeProfiles.set(profile.id, profile);
       }
       return sendJson(res, 200, { ok: true });
-    }
-
-    if (url.pathname === '/api/db/tcp-status') {
-      return sendJson(res, 200, { bridges: getAllTcpBridgeStatuses() });
-    }
-
-    if (url.pathname === '/api/db/tcp-start' && req.method === 'POST') {
-      const body = await readBody(req);
-      const profile = body.profile || getProfileFromStore(body.connectionId);
-      if (!profile) throw new Error('Connection profile not found');
-      const status = await startTcpBridge(profile);
-      return sendJson(res, 200, status);
-    }
-
-    if (url.pathname === '/api/db/tcp-stop' && req.method === 'POST') {
-      const body = await readBody(req);
-      const stopped = await stopTcpBridge(body.connectionId);
-      return sendJson(res, 200, { ok: stopped });
     }
 
     if (url.pathname === '/api/db/test' && req.method === 'POST') {
@@ -460,7 +421,6 @@ server.listen(PORT, '127.0.0.1', () => {
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, async () => {
-    await stopAllTcpBridges().catch(() => {});
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 500);
   });

@@ -4,7 +4,6 @@ import {
   DiscoveryResult,
   QueryExecutionResult,
   StoragePathsInfo,
-  TcpBridgeStatus,
   TestConnectionResult,
 } from '../types/workbench';
 import { apiRequest } from './storageBridge';
@@ -113,26 +112,4 @@ export async function discoverLocalDatabases(): Promise<DiscoveryResult> {
     method: 'GET',
     timeoutMs: 6000,
   });
-}
-
-export async function startLocalTcpBridge(
-  profileOrId: ConnectionProfile | string
-): Promise<TcpBridgeStatus> {
-  const body =
-    typeof profileOrId === 'string'
-      ? { connectionId: profileOrId }
-      : { connectionId: profileOrId.id, profile: profileOrId };
-  return apiRequest<TcpBridgeStatus>('/api/db/tcp-start', {
-    method: 'POST',
-    body,
-    timeoutMs: 15000,
-  });
-}
-
-export async function stopLocalTcpBridge(connectionId: string): Promise<void> {
-  await apiRequest('/api/db/tcp-stop', {
-    method: 'POST',
-    body: { connectionId },
-    timeoutMs: 6000,
-  }).catch(() => {});
 }

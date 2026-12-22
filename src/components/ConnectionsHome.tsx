@@ -1,17 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
-  Check,
   ChevronDown,
   Container,
-  Copy,
   Cpu,
   Edit3,
   FolderOpen,
   Loader2,
   Lock,
   Network,
-  Plug,
   Plus,
   PowerOff,
   RefreshCw,
@@ -42,19 +39,15 @@ export function ConnectionsHome({
     storagePaths,
     discovery,
     scanningDiscovery,
-    tcpBridges,
     refreshDiscovery,
     connectToProfile,
     disconnectProfile,
     deleteConnection,
-    toggleTcpBridge,
     openPanel,
     createBlankDiagram,
   } = useWorkbenchStore();
 
   const [error, setError] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [togglingTcpId, setTogglingTcpId] = useState<string | null>(null);
   const [othersOpen, setOthersOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [promptTarget, setPromptTarget] = useState<ConnectionProfile | null>(null);
@@ -282,6 +275,10 @@ export function ConnectionsHome({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Filter connections..."
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  spellCheck={false}
                   className="w-full pl-7 pr-2.5 py-1 text-xs rounded-md border border-[var(--tp-border)] bg-[var(--tp-surface)] focus:outline-none"
                 />
               </div>
@@ -426,10 +423,6 @@ export function ConnectionsHome({
                   const isConnecting = Boolean(connectingIds[conn.id]);
                   const caps = getEngineCapabilities(conn.engine);
                   const hasAuth = Boolean(conn.password || conn.requirePasswordPrompt);
-                  const supportsTcp =
-                    conn.engine === 'embedded_mysql' || conn.engine === 'embedded_postgres';
-                  const bridge = tcpBridges[conn.id];
-                  const isTogglingTcp = togglingTcpId === conn.id;
                   return (
                     <div
                       key={conn.id}
@@ -455,81 +448,18 @@ export function ConnectionsHome({
                                 Active
                               </span>
                             )}
-                            {bridge?.running && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  navigator.clipboard?.writeText(bridge.uri).catch(() => {});
-                                  setCopiedId(conn.id);
-                                  setTimeout(() => setCopiedId(null), 1600);
-                                }}
-                                title={`Click to copy backend URI: ${bridge.uri}`}
-                                className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-400 font-mono inline-flex items-center gap-1 hover:bg-sky-500/25 transition"
-                              >
-                                <Plug className="w-2.5 h-2.5" />
-                                <span>
-                                  {copiedId === conn.id
-                                    ? 'Copied URI!'
-                                    : `${bridge.host}:${bridge.port}`}
-                                </span>
-                                {copiedId === conn.id ? (
-                                  <Check className="w-2.5 h-2.5 text-emerald-400" />
-                                ) : (
-                                  <Copy className="w-2.5 h-2.5 opacity-75" />
-                                )}
-                              </button>
-                            )}
                           </div>
                           <div className="text-[11px] text-[var(--tp-muted)] truncate mt-0.5">
                             {caps.label}
                             {conn.database ? ` • ${conn.database}` : ''}
                             {conn.username ? ` • ${conn.username}` : ''}
                             {!conn.isEmbedded && conn.host ? ` • ${conn.host}:${conn.port || ''}` : ''}
-                            {bridge?.running ? ` • Backend: ${bridge.uri}` : ''}
                           </div>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
                         <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition">
-                          {supportsTcp && (
-                            <button
-                              type="button"
-                              disabled={isTogglingTcp}
-                              onClick={async (e) => {
-                                e.stopPropagation();
-                                setTogglingTcpId(conn.id);
-                                setError(null);
-                                try {
-                                  await toggleTcpBridge(conn.id, !bridge?.running);
-                                } catch (err) {
-                                  setError(err instanceof Error ? err.message : String(err));
-                                } finally {
-                                  setTogglingTcpId(null);
-                                }
-                              }}
-                              title={
-                                bridge?.running
-                                  ? `Stop external backend TCP port (${bridge.port})`
-                                  : `Expose TCP port for external backends (${
-                                      conn.tcpPort ||
-                                      (conn.engine === 'embedded_postgres' ? 5433 : 3307)
-                                    })`
-                              }
-                              className={`p-1.5 rounded-md hover:bg-[var(--tp-bg)] ${
-                                bridge?.running
-                                  ? 'text-sky-400 hover:text-rose-400'
-                                  : 'text-[var(--tp-muted)] hover:text-sky-400'
-                              }`}
-                            >
-                              {isTogglingTcp ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Plug className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          )}
                           {isConnected && (
                             <button
                               onClick={(e) => {
@@ -696,6 +626,10 @@ export function ConnectionsHome({
                 <input
                   value={promptUser}
                   onChange={(e) => setPromptUser(e.target.value)}
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  spellCheck={false}
                   className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono"
                 />
               </div>
@@ -709,6 +643,10 @@ export function ConnectionsHome({
                   value={promptPassword}
                   onChange={(e) => setPromptPassword(e.target.value)}
                   placeholder="Enter database password"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  spellCheck={false}
                   className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)]"
                 />
               </div>

@@ -8,9 +8,7 @@ const execFileAsync = promisify(execFile);
 
 const PROBE_TARGETS = [
   { port: 3306, engine: 'mysql', defaultLabel: 'MySQL' },
-  { port: 3307, engine: 'mysql', defaultLabel: 'MySQL' },
   { port: 5432, engine: 'postgres', defaultLabel: 'PostgreSQL' },
-  { port: 5433, engine: 'postgres', defaultLabel: 'PostgreSQL' },
   { port: 27017, engine: 'mongo', defaultLabel: 'MongoDB' },
   { port: 1433, engine: 'mssql', defaultLabel: 'SQL Server' },
   { port: 6379, engine: 'redis', defaultLabel: 'Redis' },
@@ -200,13 +198,12 @@ function matchProcess(comm, pid, out) {
   }
 }
 
-export async function discoverLocalDatabases(activeProfilesMap, excludePorts) {
+export async function discoverLocalDatabases(activeProfilesMap) {
   const [dockerRes, processes, portHits] = await Promise.all([
     scanDockerContainers(),
     scanOsProcesses(),
     Promise.all(
       PROBE_TARGETS.map(async (target) => {
-        if (excludePorts?.has(target.port)) return null;
         const probe = await sniffTcpPort('127.0.0.1', target.port, target.engine);
         if (!probe) return null;
         return {
@@ -224,7 +221,6 @@ export async function discoverLocalDatabases(activeProfilesMap, excludePorts) {
 
   // 1. Add Docker containers and enrich with TCP banner probe if reachable on localhost
   for (const c of dockerRes.containers) {
-    if (excludePorts?.has(c.port)) continue;
     const probe = await sniffTcpPort(c.host, c.port, c.engine);
     if (probe?.engine === 'mariadb') {
       c.engine = 'mariadb';

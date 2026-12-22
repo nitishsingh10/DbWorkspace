@@ -75,23 +75,8 @@ export interface ConnectionProfile {
   uri?: string;
   isEmbedded: boolean;
   requirePasswordPrompt?: boolean;
-  exposeTcpPort?: boolean;
-  tcpPort?: number;
   createdAt: string;
   lastConnectedAt?: string;
-}
-
-export interface TcpBridgeStatus {
-  running: boolean;
-  connectionId: string;
-  engine: EngineKind;
-  host: string;
-  port: number;
-  database: string;
-  username: string;
-  hasPassword: boolean;
-  uri: string;
-  startedAt: string;
 }
 
 export interface DetectedDbInstance {
@@ -123,7 +108,6 @@ export interface ActiveServerSession {
 export interface DiscoveryResult {
   detected: DetectedDbInstance[];
   activeSessions: ActiveServerSession[];
-  tcpBridges?: Record<string, TcpBridgeStatus>;
   dockerAvailable: boolean;
   scannedAt: string;
 }

@@ -1,18 +1,14 @@
 import React, { useState } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Copy,
   Eye,
   EyeOff,
   FolderOpen,
-  Link2,
   Loader2,
   Lock,
-  Plug,
   X,
   XCircle,
 } from 'lucide-react';
@@ -144,15 +140,6 @@ export function ConnectionModal({
   const [requirePasswordPrompt, setRequirePasswordPrompt] = useState(
     Boolean(seed?.requirePasswordPrompt)
   );
-  const supportsTcpBridge =
-    engine === 'embedded_mysql' || engine === 'embedded_postgres';
-  const [exposeTcpPort, setExposeTcpPort] = useState<boolean>(
-    seed?.exposeTcpPort ?? (seed === undefined ? true : false)
-  );
-  const [tcpPort, setTcpPort] = useState<string>(
-    String(seed?.tcpPort ?? (engine === 'embedded_postgres' ? 5433 : 3307))
-  );
-  const [copiedUri, setCopiedUri] = useState(false);
   const [filePath, setFilePath] = useState(seed?.filePath ?? '');
   const [uri, setUri] = useState(seed?.uri ?? '');
   const [ssl, setSsl] = useState(seed?.ssl ?? false);
@@ -177,16 +164,19 @@ export function ConnectionModal({
         : (fam.remoteEngine ?? fam.localEngine!);
     setColor(getEngineCapabilities(nextEng).accentColor);
     setPort(fam.defaultPort ? String(fam.defaultPort) : '');
-    if (nextEng === 'embedded_mysql') setTcpPort('3307');
-    else if (nextEng === 'embedded_postgres') setTcpPort('5433');
     setTestResult(null);
     setError(null);
   };
 
-  const handleParseUri = () => {
-    if (!uri.trim()) return;
+  const applyUriFields = (rawVal: string, showParseError = false) => {
+    const trimmed = rawVal.trim();
+    if (!trimmed) {
+      setError(null);
+      return;
+    }
     try {
-      const parsed = new URL(uri.trim());
+      const parsed = new URL(trimmed);
+      if (!parsed.hostname) return;
       const proto = parsed.protocol.replace(':', '').toLowerCase();
       if (proto.startsWith('mysql')) {
         setFamilyKey('mysql');
@@ -218,7 +208,9 @@ export function ConnectionModal({
       if (parsed.searchParams.get('sslmode') === 'require') setSsl(true);
       setError(null);
     } catch {
-      setError('Invalid URI. Format: protocol://user:pass@host:port/database');
+      if (showParseError) {
+        setError('Invalid URL. Format: protocol://user:pass@host:port/database');
+      }
     }
   };
 
@@ -260,11 +252,6 @@ export function ConnectionModal({
     ssl,
     isEmbedded,
     requirePasswordPrompt: requirePasswordPrompt || undefined,
-    exposeTcpPort: supportsTcpBridge ? exposeTcpPort : undefined,
-    tcpPort:
-      supportsTcpBridge && tcpPort.trim()
-        ? Number(tcpPort.trim()) || (engine === 'embedded_postgres' ? 5433 : 3307)
-        : undefined,
     createdAt: initial?.createdAt ?? new Date().toISOString(),
     lastConnectedAt: initial?.lastConnectedAt,
   });
@@ -435,6 +422,10 @@ export function ConnectionModal({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={`${selectedFamily.label} ${mode === 'local' ? 'Local' : 'Connection'}`}
+                autoCorrect="off"
+                autoCapitalize="off"
+                autoComplete="off"
+                spellCheck={false}
                 className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] focus:outline-none focus:border-blue-500"
               />
             </div>
@@ -470,6 +461,10 @@ export function ConnectionModal({
                     value={database}
                     onChange={(e) => setDatabase(e.target.value)}
                     placeholder="local_db"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] font-mono"
                   />
                 </div>
@@ -485,6 +480,10 @@ export function ConnectionModal({
                       value={filePath}
                       onChange={(e) => setFilePath(e.target.value)}
                       placeholder="Auto-managed in embedded_dbs folder"
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      autoComplete="off"
+                      spellCheck={false}
                       className="flex-1 px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] font-mono"
                     />
                     <button
@@ -506,6 +505,10 @@ export function ConnectionModal({
                   <input
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     placeholder={
                       engine === 'embedded_postgres'
                         ? 'postgres'
@@ -525,6 +528,10 @@ export function ConnectionModal({
                       type={showPassword ? 'text' : 'password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      autoComplete="new-password"
+                      spellCheck={false}
                       placeholder={initial?.requirePasswordPrompt ? 'Unchanged unless typed' : 'No password'}
                       className="w-full pl-2.5 pr-8 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)]"
                     />
@@ -551,65 +558,6 @@ export function ConnectionModal({
                 <span>Ask for password on connect (do not store plaintext password in saved list)</span>
               </label>
 
-              {supportsTcpBridge && (
-                <div className="pt-2 border-t border-[var(--tp-border)]/70 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-[11px] text-[var(--tp-text)] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={exposeTcpPort}
-                        onChange={(e) => setExposeTcpPort(e.target.checked)}
-                        className="accent-blue-500"
-                      />
-                      <Plug className="w-3 h-3" style={{ color: 'var(--tp-accent)' }} />
-                      <span>Expose local TCP port for external backends</span>
-                    </label>
-                    {exposeTcpPort && (
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] text-[var(--tp-muted)] font-mono">127.0.0.1:</span>
-                        <input
-                          type="number"
-                          min={1024}
-                          max={65535}
-                          value={tcpPort}
-                          onChange={(e) => setTcpPort(e.target.value)}
-                          className="w-20 px-2 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] font-mono text-[11px]"
-                        />
-                      </div>
-                    )}
-                  </div>
-                  {exposeTcpPort && (() => {
-                    const proto = engine === 'embedded_mysql' ? 'mysql' : 'postgresql';
-                    const u = username.trim() || (engine === 'embedded_mysql' ? 'root' : 'postgres');
-                    const dbName = database.trim() || (engine === 'embedded_mysql' ? 'local_db' : 'postgres');
-                    const pNum = tcpPort.trim() || (engine === 'embedded_mysql' ? '3307' : '5433');
-                    const authStr = password
-                      ? `${encodeURIComponent(u)}:${encodeURIComponent(password)}@`
-                      : requirePasswordPrompt
-                        ? `${encodeURIComponent(u)}:<password>@`
-                        : `${encodeURIComponent(u)}@`;
-                    const previewUri = `${proto}://${authStr}127.0.0.1:${pNum}/${encodeURIComponent(dbName)}`;
-                    return (
-                      <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-surface)] font-mono text-[10px] text-[var(--tp-muted)]">
-                        <span className="truncate select-all">{previewUri}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(previewUri).catch(() => {});
-                            setCopiedUri(true);
-                            setTimeout(() => setCopiedUri(false), 1500);
-                          }}
-                          className="px-1.5 py-0.5 rounded border border-[var(--tp-border)] hover:bg-[var(--tp-elevated)] inline-flex items-center gap-1 shrink-0 text-[var(--tp-text)]"
-                        >
-                          {copiedUri ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                          <span>{copiedUri ? 'Copied' : 'Copy URI'}</span>
-                        </button>
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-
               <div className="text-[11px] text-[var(--tp-muted)] font-mono break-all">
                 {getStorageHint()}
               </div>
@@ -627,6 +575,10 @@ export function ConnectionModal({
                   value={filePath}
                   onChange={(e) => setFilePath(e.target.value)}
                   placeholder="/path/to/database.sqlite"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  spellCheck={false}
                   className="flex-1 px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono"
                 />
                 <button
@@ -647,21 +599,21 @@ export function ConnectionModal({
                 <label className="block text-[11px] font-medium text-[var(--tp-muted)] mb-1">
                   Connection URL (optional)
                 </label>
-                <div className="flex gap-2">
-                  <input
-                    value={uri}
-                    onChange={(e) => setUri(e.target.value)}
-                    placeholder="mysql://user:pass@host:3306/db"
-                    className="flex-1 px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleParseUri}
-                    className="px-2.5 py-1.5 rounded border border-[var(--tp-border)] hover:bg-[var(--tp-elevated)] inline-flex items-center gap-1"
-                  >
-                    <Link2 className="w-3.5 h-3.5" /> Parse
-                  </button>
-                </div>
+                <input
+                  value={uri}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setUri(val);
+                    applyUriFields(val, false);
+                  }}
+                  onBlur={() => applyUriFields(uri, Boolean(uri.trim()))}
+                  placeholder="mysql://user:pass@host:3306/db"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono"
+                />
               </div>
 
               <div className="grid grid-cols-3 gap-2.5">
@@ -673,6 +625,10 @@ export function ConnectionModal({
                     value={host}
                     onChange={(e) => setHost(e.target.value)}
                     placeholder="127.0.0.1"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)]"
                   />
                 </div>
@@ -683,6 +639,10 @@ export function ConnectionModal({
                   <input
                     value={port}
                     onChange={(e) => setPort(e.target.value)}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)]"
                   />
                 </div>
@@ -696,6 +656,10 @@ export function ConnectionModal({
                   <input
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)]"
                   />
                 </div>
@@ -708,6 +672,10 @@ export function ConnectionModal({
                       type={showPassword ? 'text' : 'password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      autoComplete="new-password"
+                      spellCheck={false}
                       className="w-full pl-2.5 pr-8 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)]"
                     />
                     <button
@@ -727,6 +695,10 @@ export function ConnectionModal({
                   <input
                     value={database}
                     onChange={(e) => setDatabase(e.target.value)}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)]"
                   />
                 </div>

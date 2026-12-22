@@ -216,6 +216,10 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Jump to table, view, function, procedure, diagram, or action..."
+            autoCorrect="off"
+            autoCapitalize="off"
+            autoComplete="off"
+            spellCheck={false}
             className="flex-1 bg-transparent text-sm text-[var(--tp-text)] placeholder:text-[var(--tp-muted)] focus:outline-none"
           />
           <button

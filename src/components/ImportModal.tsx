@@ -374,6 +374,10 @@ export function ImportModal({
                 value={sqlScript}
                 onChange={(e) => setSqlScript(e.target.value)}
                 rows={8}
+                autoCorrect="off"
+                autoCapitalize="off"
+                autoComplete="off"
+                spellCheck={false}
                 className="w-full p-2.5 rounded-lg border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono text-[11px] focus:outline-none focus:border-[var(--tp-accent)]"
               />
             </div>
@@ -419,6 +423,10 @@ export function ImportModal({
                   <input
                     value={tableName}
                     onChange={(e) => setTableName(e.target.value)}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="w-full px-2.5 py-2 rounded-md bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                   />
                 </div>

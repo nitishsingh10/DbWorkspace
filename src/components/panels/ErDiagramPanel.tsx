@@ -561,6 +561,10 @@ export function ErDiagramPanel({ params }: { params: WorkbenchPanelParams }) {
           <input
             value={diagram.name}
             onChange={(e) => updateDiagram((p) => ({ ...p, name: e.target.value }))}
+            autoCorrect="off"
+            autoCapitalize="off"
+            autoComplete="off"
+            spellCheck={false}
             className="px-2 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-semibold text-xs w-40"
           />
 
@@ -742,6 +746,10 @@ export function ErDiagramPanel({ params }: { params: WorkbenchPanelParams }) {
                   ),
                 }))
               }
+              autoCorrect="off"
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
               className="w-full px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono"
             />
             <div className="grid grid-cols-3 gap-2">
@@ -852,6 +860,10 @@ export function ErDiagramPanel({ params }: { params: WorkbenchPanelParams }) {
                 value={forwardSql}
                 onChange={(e) => setForwardSql(e.target.value)}
                 rows={14}
+                autoCorrect="off"
+                autoCapitalize="off"
+                autoComplete="off"
+                spellCheck={false}
                 className="w-full p-3 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono text-xs"
               />
             </div>
@@ -951,12 +963,20 @@ function DiagramTableModal({
               value={draft.schema}
               onChange={(e) => setDraft((p) => ({ ...p, schema: e.target.value }))}
               placeholder="Schema"
+              autoCorrect="off"
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
               className="px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono"
             />
             <input
               value={draft.tableName}
               onChange={(e) => setDraft((p) => ({ ...p, tableName: e.target.value }))}
               placeholder="Table Name"
+              autoCorrect="off"
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
               className="px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono"
             />
           </div>
@@ -984,6 +1004,10 @@ function DiagramTableModal({
                       ),
                     }))
                   }
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  spellCheck={false}
                   className="col-span-4 px-2 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono"
                 />
                 <input
@@ -996,6 +1020,10 @@ function DiagramTableModal({
                       ),
                     }))
                   }
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  spellCheck={false}
                   className="col-span-4 px-2 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono"
                 />
                 <label className="col-span-1 flex items-center gap-1 justify-center">

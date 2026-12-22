@@ -12,7 +12,6 @@ import {
   QueryHistoryItem,
   SavedQuery,
   StoragePathsInfo,
-  TcpBridgeStatus,
   ThemeAppearance,
   WorkbenchPanelParams,
   WorkbenchThemeConfig,
@@ -33,9 +32,7 @@ import {
   getStoragePaths,
   introspectDatabase,
   isPopoutWindow,
-  startLocalTcpBridge,
   startMainWindowEngineRpcHost,
-  stopLocalTcpBridge,
   updateLocalDatabaseAuth,
 } from '../engines/engineService';
 import { isTauriEnv, readStore, writeStore } from '../engines/storageBridge';
@@ -50,7 +47,6 @@ interface WorkbenchState {
   storagePaths: StoragePathsInfo | null;
   discovery: DiscoveryResult | null;
   scanningDiscovery: boolean;
-  tcpBridges: Record<string, TcpBridgeStatus>;
   connections: ConnectionProfile[];
   activeConnectionIds: string[];
   focusedConnectionId: string | null;
@@ -79,7 +75,6 @@ interface WorkbenchState {
   saveConnection: (profile: ConnectionProfile, rawPasswordForAuth?: string) => Promise<void>;
   deleteConnection: (id: string) => Promise<void>;
   refreshDiscovery: () => Promise<void>;
-  toggleTcpBridge: (id: string, enable: boolean) => Promise<TcpBridgeStatus | null>;
   connectToProfile: (
     id: string,
     credentialOverride?: { username?: string; password?: string }
@@ -135,7 +130,6 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     storagePaths: null,
     discovery: null,
     scanningDiscovery: false,
-    tcpBridges: {},
     connections: [],
     activeConnectionIds: [],
     focusedConnectionId: null,
@@ -256,7 +250,6 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         const curMeta = get().metadataByConn;
         set((s) => ({
           discovery: res,
-          tcpBridges: res.tcpBridges ?? s.tcpBridges,
           activeConnectionIds:
             validActive.length > 0
               ? Array.from(new Set([...s.activeConnectionIds, ...validActive]))
@@ -289,45 +282,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             password: authPassword,
           }).catch(() => {});
         }
-        const isActiveConn = get().activeConnectionIds.includes(profile.id);
-        const isTcpCapable =
-          profile.engine === 'embedded_mysql' || profile.engine === 'embedded_postgres';
-        if (isTcpCapable && profile.exposeTcpPort && (isActiveConn || get().tcpBridges[profile.id])) {
-          const bridge = await startLocalTcpBridge({
-            ...profile,
-            password: authPassword,
-          }).catch(() => null);
-          if (bridge) {
-            set((s) => ({ tcpBridges: { ...s.tcpBridges, [profile.id]: bridge } }));
-          }
-        } else if (isTcpCapable && !profile.exposeTcpPort && get().tcpBridges[profile.id]) {
-          await stopLocalTcpBridge(profile.id);
-          set((s) => {
-            const nextMap = { ...s.tcpBridges };
-            delete nextMap[profile.id];
-            return { tcpBridges: nextMap };
-          });
-        }
       }
-    },
-
-    toggleTcpBridge: async (id, enable) => {
-      const profile = get().connections.find((c) => c.id === id);
-      if (!profile) return null;
-      if (enable) {
-        const status = await startLocalTcpBridge(profile);
-        set((s) => ({ tcpBridges: { ...s.tcpBridges, [id]: status } }));
-        get().refreshDiscovery().catch(() => {});
-        return status;
-      }
-      await stopLocalTcpBridge(id);
-      set((s) => {
-        const nextMap = { ...s.tcpBridges };
-        delete nextMap[id];
-        return { tcpBridges: nextMap };
-      });
-      get().refreshDiscovery().catch(() => {});
-      return null;
     },
 
     deleteConnection: async (id) => {
@@ -340,13 +295,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       const activeIds = get().activeConnectionIds.filter((x) => x !== id);
       const meta = { ...get().metadataByConn };
       delete meta[id];
-      const nextBridges = { ...get().tcpBridges };
-      delete nextBridges[id];
       set({
         connections: next,
         activeConnectionIds: activeIds,
         metadataByConn: meta,
-        tcpBridges: nextBridges,
         focusedConnectionId:
           get().focusedConnectionId === id
             ? (activeIds[0] ?? next[0]?.id ?? null)
@@ -421,13 +373,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set((s) => {
         const nextMeta = { ...s.metadataByConn };
         delete nextMeta[id];
-        const nextBridges = { ...s.tcpBridges };
-        delete nextBridges[id];
         const nextActive = s.activeConnectionIds.filter((x) => x !== id);
         return {
           activeConnectionIds: nextActive,
           metadataByConn: nextMeta,
-          tcpBridges: nextBridges,
           focusedConnectionId:
             s.focusedConnectionId === id ? (nextActive[0] ?? null) : s.focusedConnectionId,
         };

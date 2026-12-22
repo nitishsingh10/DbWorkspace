@@ -10,7 +10,7 @@ import {
   sql as cmSql,
 } from '@codemirror/lang-sql';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { keymap, tooltips } from '@codemirror/view';
+import { EditorView, keymap, tooltips } from '@codemirror/view';
 import { format as formatSql } from 'sql-formatter';
 import { open as openFileDialog, save as saveFileDialog } from '@tauri-apps/plugin-dialog';
 import { invoke } from '@tauri-apps/api/core';
@@ -131,8 +131,16 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
       parent: typeof document !== 'undefined' ? document.body : undefined,
     });
 
+    const noAutocorrectExt = EditorView.contentAttributes.of({
+      autocorrect: 'off',
+      autocapitalize: 'off',
+      autocomplete: 'off',
+      spellcheck: 'false',
+    });
+
     if (caps?.queryLanguage === 'document') {
       return [
+        noAutocorrectExt,
         tooltipExt,
         cmSql({ dialect: ciDialect, upperCaseKeywords: true }),
         ciDialect.language.data.of({
@@ -143,6 +151,7 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
 
     if (caps?.queryLanguage === 'kv') {
       return [
+        noAutocorrectExt,
         tooltipExt,
         cmSql({ dialect: ciDialect, upperCaseKeywords: true }),
         ciDialect.language.data.of({
@@ -152,6 +161,7 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
     }
 
     return [
+      noAutocorrectExt,
       tooltipExt,
       cmSql({ dialect: ciDialect, upperCaseKeywords: true }),
       ciDialect.language.data.of({
@@ -536,6 +546,10 @@ export function QueryWindowPanel({ params }: { params: WorkbenchPanelParams }) {
                     value={resultFilter}
                     onChange={(e) => setResultFilter(e.target.value)}
                     placeholder="Filter..."
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="px-2 py-0.5 text-xs rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] w-32"
                   />
 

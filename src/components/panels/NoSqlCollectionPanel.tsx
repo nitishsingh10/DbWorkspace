@@ -137,6 +137,10 @@ export function NoSqlCollectionPanel({ params }: { params: WorkbenchPanelParams 
           <textarea
             value={draftJson}
             onChange={(e) => setDraftJson(e.target.value)}
+            autoCorrect="off"
+            autoCapitalize="off"
+            autoComplete="off"
+            spellCheck={false}
             className="flex-1 p-3 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono text-xs focus:outline-none focus:border-blue-500"
           />
         </div>

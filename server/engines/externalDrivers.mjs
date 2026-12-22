@@ -16,19 +16,62 @@ function normalizeVal(v) {
   return v;
 }
 
+function resolveConnectionParts(profile, defaultPort, defaultDatabase) {
+  const rawUri = profile.uri?.trim();
+  if (!rawUri) {
+    return {
+      host: profile.host || '127.0.0.1',
+      port: Number(profile.port) || defaultPort,
+      username: profile.username || '',
+      password: profile.password || '',
+      database: profile.database || defaultDatabase,
+      ssl: Boolean(profile.ssl),
+      parsedUrl: null,
+    };
+  }
+  const parsed = new URL(rawUri);
+  const sslParam = parsed.searchParams.get('sslmode') || parsed.searchParams.get('ssl');
+  const uriDb =
+    parsed.pathname && parsed.pathname !== '/'
+      ? decodeURIComponent(parsed.pathname.slice(1))
+      : '';
+  return {
+    host: profile.host?.trim() || parsed.hostname || '127.0.0.1',
+    port: Number(profile.port) || (parsed.port ? Number(parsed.port) : defaultPort),
+    username:
+      profile.username !== undefined && profile.username !== ''
+        ? profile.username
+        : parsed.username
+          ? decodeURIComponent(parsed.username)
+          : '',
+    password:
+      profile.password !== undefined && profile.password !== ''
+        ? profile.password
+        : parsed.password
+          ? decodeURIComponent(parsed.password)
+          : '',
+    database: profile.database?.trim() || uriDb || defaultDatabase,
+    ssl:
+      Boolean(profile.ssl) ||
+      sslParam === 'require' ||
+      sslParam === 'true' ||
+      parsed.protocol === 'rediss:',
+    parsedUrl: parsed,
+  };
+}
+
 // ==================== MYSQL / MARIADB ====================
 async function connectMysql(profile) {
-  const opts = profile.uri?.trim()
-    ? { uri: profile.uri.trim(), connectTimeout: 8000 }
-    : {
-        host: profile.host || '127.0.0.1',
-        port: profile.port || 3306,
-        user: profile.username || 'root',
-        password: profile.password || '',
-        database: profile.database || undefined,
-        ssl: profile.ssl ? { rejectUnauthorized: false } : undefined,
-        connectTimeout: 8000,
-      };
+  const connInfo = resolveConnectionParts(profile, 3306, undefined);
+  const opts = {
+    host: connInfo.host,
+    port: connInfo.port,
+    user: connInfo.username || 'root',
+    password: connInfo.password || '',
+    database: connInfo.database || undefined,
+    ssl: connInfo.ssl ? { rejectUnauthorized: false } : undefined,
+    connectTimeout: 8000,
+  };
   const pool = mysql.createPool(opts);
   const conn = await pool.getConnection();
   try {
@@ -242,17 +285,16 @@ async function executeMysql(session, sql) {
 
 // ==================== POSTGRESQL ====================
 async function connectPostgres(profile) {
-  const cfg = profile.uri?.trim()
-    ? { connectionString: profile.uri.trim(), connectionTimeoutMillis: 8000 }
-    : {
-        host: profile.host || '127.0.0.1',
-        port: profile.port || 5432,
-        user: profile.username || 'postgres',
-        password: profile.password || '',
-        database: profile.database || 'postgres',
-        ssl: profile.ssl ? { rejectUnauthorized: false } : undefined,
-        connectionTimeoutMillis: 8000,
-      };
+  const connInfo = resolveConnectionParts(profile, 5432, 'postgres');
+  const cfg = {
+    host: connInfo.host,
+    port: connInfo.port,
+    user: connInfo.username || 'postgres',
+    password: connInfo.password || '',
+    database: connInfo.database || 'postgres',
+    ssl: connInfo.ssl ? { rejectUnauthorized: false } : undefined,
+    connectionTimeoutMillis: 8000,
+  };
   const pool = new pg.Pool(cfg);
   const client = await pool.connect();
   try {
@@ -399,21 +441,42 @@ async function executePostgres(session, sql) {
 // ==================== MONGODB ====================
 async function connectMongo(profile) {
   let uri = profile.uri?.trim();
-  if (!uri) {
+  let defaultDb = profile.database?.trim() || 'test';
+  if (uri) {
+    try {
+      const parsed = new URL(uri);
+      if (profile.username !== undefined && profile.username !== '') {
+        parsed.username = profile.username;
+      }
+      if (profile.password !== undefined && profile.password !== '') {
+        parsed.password = profile.password;
+      }
+      const pathDb =
+        parsed.pathname && parsed.pathname !== '/'
+          ? decodeURIComponent(parsed.pathname.slice(1))
+          : '';
+      if (!profile.database?.trim() && pathDb) {
+        defaultDb = pathDb;
+      } else if (profile.database?.trim() && !pathDb) {
+        parsed.pathname = `/${encodeURIComponent(profile.database.trim())}`;
+      }
+      uri = parsed.toString();
+    } catch {
+      // pass raw mongodb/mongodb+srv URI directly if custom syntax
+    }
+  } else {
     const host = profile.host || '127.0.0.1';
     const port = profile.port || 27017;
-    const db = profile.database || 'test';
     uri =
       profile.username && profile.password
-        ? `mongodb://${encodeURIComponent(profile.username)}:${encodeURIComponent(profile.password)}@${host}:${port}/${db}`
-        : `mongodb://${host}:${port}/${db}`;
+        ? `mongodb://${encodeURIComponent(profile.username)}:${encodeURIComponent(profile.password)}@${host}:${port}/${defaultDb}`
+        : `mongodb://${host}:${port}/${defaultDb}`;
   }
   const client = new MongoClient(uri, {
     serverSelectionTimeoutMS: 6000,
     connectTimeoutMS: 6000,
   });
   await client.connect();
-  const defaultDb = profile.database || 'test';
   await client.db(defaultDb).command({ ping: 1 });
   return { kind: 'mongo', client, defaultDb };
 }
@@ -567,13 +630,14 @@ export async function mongoDeleteDoc(connectionId, dbName, collection, id) {
 
 // ==================== MSSQL ====================
 async function connectMssql(profile) {
+  const connInfo = resolveConnectionParts(profile, 1433, 'master');
   const pool = new mssql.ConnectionPool({
-    server: profile.host || '127.0.0.1',
-    port: profile.port || 1433,
-    user: profile.username || 'sa',
-    password: profile.password || '',
-    database: profile.database || 'master',
-    options: { encrypt: Boolean(profile.ssl), trustServerCertificate: true },
+    server: connInfo.host,
+    port: connInfo.port,
+    user: connInfo.username || 'sa',
+    password: connInfo.password || '',
+    database: connInfo.database || 'master',
+    options: { encrypt: connInfo.ssl, trustServerCertificate: true },
     connectionTimeout: 8000,
     requestTimeout: 15000,
   });
@@ -628,21 +692,19 @@ async function executeMssql(session, sql) {
 
 // ==================== REDIS ====================
 async function connectRedis(profile) {
-  const url = profile.uri?.trim();
-  const client = url
-    ? new Redis(url, { connectTimeout: 5000, maxRetriesPerRequest: 1, retryStrategy: () => null, lazyConnect: true })
-    : new Redis({
-        host: profile.host || '127.0.0.1',
-        port: profile.port || 6379,
-        username: profile.username || undefined,
-        password: profile.password || undefined,
-        db: Number(profile.database || 0) || 0,
-        tls: profile.ssl ? { rejectUnauthorized: false } : undefined,
-        connectTimeout: 5000,
-        maxRetriesPerRequest: 1,
-        retryStrategy: () => null,
-        lazyConnect: true,
-      });
+  const connInfo = resolveConnectionParts(profile, 6379, '0');
+  const client = new Redis({
+    host: connInfo.host,
+    port: connInfo.port,
+    username: connInfo.username || undefined,
+    password: connInfo.password || undefined,
+    db: Number(connInfo.database || 0) || 0,
+    tls: connInfo.ssl ? { rejectUnauthorized: false } : undefined,
+    connectTimeout: 5000,
+    maxRetriesPerRequest: 1,
+    retryStrategy: () => null,
+    lazyConnect: true,
+  });
   await client.connect();
   await client.ping();
   return { kind: 'redis', client };

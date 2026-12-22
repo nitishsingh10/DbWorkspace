@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { MSSQL, MySQL, PostgreSQL, SQLite, StandardSQL, sql as cmSql } from '@codemirror/lang-sql';
 import { oneDark } from '@codemirror/theme-one-dark';
+import { EditorView } from '@codemirror/view';
 import { Check, Cpu, Eye, FunctionSquare, Loader2, Play, Plus, Trash2 } from 'lucide-react';
 import { useWorkbenchStore } from '../../store/useWorkbenchStore';
 import {
@@ -218,6 +219,10 @@ export function RoutineViewEditorPanel({ params }: { params: WorkbenchPanelParam
           <input
             value={objectName}
             onChange={(e) => setObjectName(e.target.value)}
+            autoCorrect="off"
+            autoCapitalize="off"
+            autoComplete="off"
+            spellCheck={false}
             className="px-2.5 py-1 text-sm font-semibold rounded-lg border border-[var(--tp-border)] bg-[var(--tp-bg)]"
           />
 
@@ -239,6 +244,10 @@ export function RoutineViewEditorPanel({ params }: { params: WorkbenchPanelParam
                   <input
                     value={returnType}
                     onChange={(e) => setReturnType(e.target.value)}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="w-28 px-2 py-1 rounded-lg border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono"
                   />
                 </div>
@@ -312,6 +321,10 @@ export function RoutineViewEditorPanel({ params }: { params: WorkbenchPanelParam
                         prev.map((x, j) => (j === idx ? { ...x, name: e.target.value } : x))
                       )
                     }
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="w-24 bg-transparent font-mono focus:outline-none"
                   />
                   <input
@@ -321,6 +334,10 @@ export function RoutineViewEditorPanel({ params }: { params: WorkbenchPanelParam
                         prev.map((x, j) => (j === idx ? { ...x, dataType: e.target.value } : x))
                       )
                     }
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="w-24 bg-transparent font-mono focus:outline-none"
                     style={{ color: 'var(--tp-accent)' }}
                   />
@@ -357,7 +374,15 @@ export function RoutineViewEditorPanel({ params }: { params: WorkbenchPanelParam
           height="100%"
           className="h-full"
           theme={theme === 'dark' ? oneDark : 'light'}
-          extensions={[sqlExt]}
+          extensions={[
+            sqlExt,
+            EditorView.contentAttributes.of({
+              autocorrect: 'off',
+              autocapitalize: 'off',
+              autocomplete: 'off',
+              spellcheck: 'false',
+            }),
+          ]}
           onChange={(v) => setCode(v)}
         />
       </div>
@@ -384,6 +409,10 @@ export function RoutineViewEditorPanel({ params }: { params: WorkbenchPanelParam
                         setExecArgs((prev) => ({ ...prev, [idx]: e.target.value }))
                       }
                       placeholder={p.dataType}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      autoComplete="off"
+                      spellCheck={false}
                       className="w-24 px-2 py-0.5 rounded bg-[var(--tp-surface)] border border-[var(--tp-border)] font-mono text-[var(--tp-text)]"
                     />
                   </label>

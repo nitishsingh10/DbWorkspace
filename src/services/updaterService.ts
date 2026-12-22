@@ -4,7 +4,7 @@ import { relaunch } from '@tauri-apps/plugin-process';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { isTauriEnv } from '../engines/storageBridge';
 
-export const APP_VERSION_FALLBACK = '0.1.0';
+export const APP_VERSION_FALLBACK = '0.1.1';
 export const RELEASES_URL = 'https://github.com/nitishsingh10/DbWorkspace/releases';
 
 export interface UpdateCheckOutcome {

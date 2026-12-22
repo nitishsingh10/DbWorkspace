@@ -149,6 +149,10 @@ export function KvBrowserPanel({ params }: { params: WorkbenchPanelParams }) {
               value={selectedKey}
               onChange={(e) => setSelectedKey(e.target.value)}
               placeholder="Key name"
+              autoCorrect="off"
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
               className="col-span-2 px-2.5 py-1.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono"
             />
             <select
@@ -166,6 +170,10 @@ export function KvBrowserPanel({ params }: { params: WorkbenchPanelParams }) {
             value={valueDraft}
             onChange={(e) => setValueDraft(e.target.value)}
             placeholder="Value..."
+            autoCorrect="off"
+            autoCapitalize="off"
+            autoComplete="off"
+            spellCheck={false}
             className="flex-1 p-3 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono text-xs"
           />
           <button

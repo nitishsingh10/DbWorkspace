@@ -504,6 +504,10 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
                   }
                 }}
                 placeholder="Filter (SQL WHERE, e.g. id > 0)"
+                autoCorrect="off"
+                autoCapitalize="off"
+                autoComplete="off"
+                spellCheck={false}
                 className="flex-1 max-w-md px-2 py-1 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono text-xs focus:outline-none focus:border-[var(--tp-accent)]"
               />
               <button
@@ -915,6 +919,10 @@ export function TableDataPanel({ params }: { params: WorkbenchPanelParams }) {
                 value={reviewSql}
                 onChange={(e) => setReviewSql(e.target.value)}
                 rows={10}
+                autoCorrect="off"
+                autoCapitalize="off"
+                autoComplete="off"
+                spellCheck={false}
                 className="w-full p-2.5 rounded border border-[var(--tp-border)] bg-[var(--tp-bg)] font-mono text-xs"
               />
             </div>
@@ -969,6 +977,10 @@ function CellInlineEditor({
         autoFocus
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        autoCorrect="off"
+        autoCapitalize="off"
+        autoComplete="off"
+        spellCheck={false}
         onBlur={() => onCommit()}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {

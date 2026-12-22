@@ -237,6 +237,10 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
           <input
             value={draft.name}
             onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
+            autoCorrect="off"
+            autoCapitalize="off"
+            autoComplete="off"
+            spellCheck={false}
             className="px-2.5 py-1 text-sm font-semibold rounded-lg border border-[var(--tp-border)] bg-[var(--tp-bg)]"
             placeholder="table_name"
           />
@@ -346,6 +350,10 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                         <input
                           value={col.name}
                           onChange={(e) => updateColumn(idx, { name: e.target.value })}
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          autoComplete="off"
+                          spellCheck={false}
                           className="w-full px-2 py-1 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                         />
                       </td>
@@ -354,6 +362,10 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                           list={`types-${params.panelId}`}
                           value={col.dataType}
                           onChange={(e) => updateColumn(idx, { dataType: e.target.value })}
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          autoComplete="off"
+                          spellCheck={false}
                           className="w-full px-2 py-1 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                         />
                       </td>
@@ -401,6 +413,10 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                             updateColumn(idx, { defaultValue: e.target.value || null })
                           }
                           placeholder="NULL"
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          autoComplete="off"
+                          spellCheck={false}
                           className="w-full px-2 py-1 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                         />
                       </td>
@@ -448,6 +464,10 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                         ),
                       }))
                     }
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="px-2.5 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                   />
                   <input
@@ -470,6 +490,10 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                       }))
                     }
                     placeholder="col1, col2"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="sm:col-span-2 px-2.5 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                   />
                   <div className="flex items-center justify-between">
@@ -541,6 +565,10 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                         }))
                       }
                       placeholder="fk_name"
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      autoComplete="off"
+                      spellCheck={false}
                       className="px-2 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                     />
                     <select
@@ -683,6 +711,10 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                       <input
                         value={newTriggerName}
                         onChange={(e) => setNewTriggerName(e.target.value)}
+                        autoCorrect="off"
+                        autoCapitalize="off"
+                        autoComplete="off"
+                        spellCheck={false}
                         className="px-2.5 py-1.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                       />
                       <select
@@ -707,6 +739,10 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                       rows={3}
                       value={newTriggerBody}
                       onChange={(e) => setNewTriggerBody(e.target.value)}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      autoComplete="off"
+                      spellCheck={false}
                       className="w-full p-2.5 rounded bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono"
                     />
                     <button
@@ -744,6 +780,10 @@ export function TableDesignerPanel({ params }: { params: WorkbenchPanelParams })
                 value={reviewSql}
                 onChange={(e) => setReviewSql(e.target.value)}
                 rows={12}
+                autoCorrect="off"
+                autoCapitalize="off"
+                autoComplete="off"
+                spellCheck={false}
                 className="w-full p-3 rounded-lg bg-[var(--tp-bg)] border border-[var(--tp-border)] font-mono text-xs text-[var(--tp-text)]"
               />
             </div>
