@@ -87,7 +87,7 @@ jobs:
           mkdir -p /tmp/redis-build/src /tmp/redis-build/pkg/bin
           curl -fsSL https://download.redis.io/redis-stable.tar.gz -o /tmp/redis-build/redis.tar.gz
           tar -xzf /tmp/redis-build/redis.tar.gz -C /tmp/redis-build/src --strip-components=1
-          make -C /tmp/redis-build/src -j4 BUILD_TLS=no
+          make -C /tmp/redis-build/src/src -j4 redis-server redis-cli BUILD_TLS=no
           cp /tmp/redis-build/src/src/redis-server /tmp/redis-build/src/src/redis-cli /tmp/redis-build/pkg/bin/
           tar -czf "/tmp/redis-server-darwin-${{ matrix.redis_arch }}.tar.gz" -C /tmp/redis-build/pkg .
           gh release upload "${{ github.ref_name }}" "/tmp/redis-server-darwin-${{ matrix.redis_arch }}.tar.gz" --clobber

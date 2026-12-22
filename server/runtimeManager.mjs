@@ -609,7 +609,9 @@ export async function downloadAndInstallRuntime(engine) {
         const srcRoot = topDirs[0] ? path.join(srcExtract, topDirs[0]) : srcExtract;
         const cpus = Math.max(2, Math.min(8, os.cpus()?.length || 4));
         await new Promise((resolve, reject) => {
-          const p = spawn('make', [`-j${cpus}`, 'BUILD_TLS=no'], { cwd: srcRoot });
+          const p = spawn('make', [`-j${cpus}`, 'redis-server', 'redis-cli', 'BUILD_TLS=no'], {
+            cwd: path.join(srcRoot, 'src'),
+          });
           let stderr = '';
           p.stderr.on('data', (d) => (stderr += d.toString()));
           p.on('error', (err) => reject(new Error(`Cannot build Redis from source (${err.message}). Install Xcode CLI tools or run "brew install redis".`)));
