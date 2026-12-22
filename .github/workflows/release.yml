@@ -14,18 +14,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          - platform: macos-14
             target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin
-          - platform: macos-latest
+            redis_arch: arm64
+          - platform: macos-15-intel
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
+            redis_arch: x64
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             args: ''
+            redis_arch: ''
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             args: ''
+            redis_arch: ''
 
     runs-on: ${{ matrix.platform }}
 
@@ -70,35 +74,20 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: 'DbWorkspace v__VERSION__'
-          releaseBody: 'Free open-source universal database studio for learning SQL & NoSQL. See Assets below for macOS, Windows, and Linux installers.'
+          releaseBody: 'Free open-source universal database studio with managed local MySQL, PostgreSQL, MongoDB, and Redis OS server processes. See Assets below for macOS, Windows, and Linux installers.'
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
 
-  publish-redis-runtimes:
-    needs: publish-tauri
-    if: startsWith(github.ref, 'refs/tags/v')
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            clang_arch: arm64
-          - arch: x64
-            clang_arch: x86_64
-    runs-on: macos-latest
-    steps:
-      - name: Build static redis-server for macOS (${{ matrix.arch }})
-        run: |
-          curl -fsSL https://download.redis.io/redis-stable.tar.gz -o redis.tar.gz
-          mkdir -p src pkg/bin
-          tar -xzf redis.tar.gz -C src --strip-components=1
-          make -C src -j4 BUILD_TLS=no ARCH="-arch ${{ matrix.clang_arch }}" CFLAGS="-arch ${{ matrix.clang_arch }}" LDFLAGS="-arch ${{ matrix.clang_arch }}"
-          cp src/src/redis-server src/src/redis-cli pkg/bin/
-          tar -czf "redis-server-darwin-${{ matrix.arch }}.tar.gz" -C pkg .
-      - name: Upload macOS Redis runtime asset to GitHub Release
+      - name: Build & attach standalone macOS Redis runtime
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.redis_arch != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" "redis-server-darwin-${{ matrix.arch }}.tar.gz" --clobber
+        run: |
+          mkdir -p /tmp/redis-build/src /tmp/redis-build/pkg/bin
+          curl -fsSL https://download.redis.io/redis-stable.tar.gz -o /tmp/redis-build/redis.tar.gz
+          tar -xzf /tmp/redis-build/redis.tar.gz -C /tmp/redis-build/src --strip-components=1
+          make -C /tmp/redis-build/src -j4 BUILD_TLS=no
+          cp /tmp/redis-build/src/src/redis-server /tmp/redis-build/src/src/redis-cli /tmp/redis-build/pkg/bin/
+          tar -czf "/tmp/redis-server-darwin-${{ matrix.redis_arch }}.tar.gz" -C /tmp/redis-build/pkg .
+          gh release upload "${{ github.ref_name }}" "/tmp/redis-server-darwin-${{ matrix.redis_arch }}.tar.gz" --clobber
